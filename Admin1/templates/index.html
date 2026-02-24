@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spyedra - Intelligent Network Monitoring & Intrusion Detection System</title>
+    <link rel="stylesheet" href="../static/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>Spyedra - Intelligent Network Monitoring</h1>
+            <div class="status-indicator">
+                <span class="indicator-dot"></span>
+                <span id="status-text">Connected • Real-time Monitoring</span>
+            </div>
+        </header>
+
+        <!-- Statistics -->
+        <section class="stats-grid">
+            <div class="stat-card">
+                <h3>Connected Devices</h3>
+                <div class="stat-value" id="devices-count-value">0</div>
+                <div class="stat-sub">Total Devices</div>
+            </div>
+            <div class="stat-card">
+                <h3>Active Alerts</h3>
+                <div class="stat-value" id="alerts-count-value">0</div>
+                <div class="stat-sub">Latest Threats</div>
+            </div>
+            <div class="stat-card">
+                <h3>Packets/Second</h3>
+                <div class="stat-value" id="packets-count-value">0</div>
+                <div class="stat-sub">Traffic Rate</div>
+            </div>
+            <div class="stat-card">
+                <h3>Time Remaining</h3>
+                <div class="stat-value" id="time-remaining-value">00:00:00</div>
+                <div class="stat-sub">Until Next Report</div>
+            </div>
+        </section>
+
+        <!-- Traffic Chart -->
+        <section class="chart-container">
+            <canvas id="trafficChart"></canvas>
+        </section>
+
+        <!-- Alerts -->
+        <section class="alerts-section">
+            <h2>Recent Alerts</h2>
+            <div class="alerts-list" id="alerts-container">
+                <div class="alert-item no-alerts">Loading...</div>
+            </div>
+        </section>
+
+        <!-- Quick Actions -->
+        <section class="quick-actions">
+            <h2>Quick Actions</h2>
+            <div class="actions-grid">
+                <button class="action-btn" onclick="generateReport()">Generate Report</button>
+                <button class="action-btn" onclick="scanNetwork()">Scan Network</button>
+                <button class="action-btn" onclick="blockDevice()">Block Device</button>
+                <button class="action-btn" onclick="restartService()">Restart Service</button>
+            </div>
+        </section>
+
+        <!-- Footer -->
+        <footer class="footer">
+            <p>Spyedra - All Rights Reserved © 2025</p>
+        </footer>
+    </div>
+
+    <script>
+        // 📝 الرسم البياني
+        const ctx = document.getElementById('trafficChart').getContext('2d');
+        const trafficChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: [],
+                datasets: [{
+                    label: 'Packets/Second',
+                    data: [],
+                    borderColor: '#3498db',
+                    backgroundColor: 'rgba(52, 152, 219, 0.1)',
+                    borderWidth: 2,
+                    pointBackgroundColor: '#3498db',
+                    pointRadius: 4,
+                    pointHoverRadius: 6,
+                    fill: true,
+                    tension: 0.3
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { ticks: { color: '#b0b0b0' }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                    y: { beginAtZero: true, ticks: { color: '#b0b0b0' }, grid: { color: 'rgba(255,255,255,0.05)' } }
+                }
+            }
+        });
+
+        // 📝 تحميل التنبيهات من API
+        async function loadAlerts() {
+            try {
+                const response = await fetch('/api/alerts');
+                const alerts = await response.json();
+
+                const container = document.getElementById('alerts-container');
+                container.innerHTML = '';
+
+                if (alerts.length === 0) {
+                    container.innerHTML = '<div class="alert-item no-alerts">No current alerts</div>';
+                    document.getElementById('alerts-count-value').textContent = '0';
+                    return;
+                }
+
+                document.getElementById('alerts-count-value').textContent = alerts.length;
+
+                alerts.forEach(alert => {
+                    const severityClass = alert.severity >= 4 ? 'high' :
+                        alert.severity >= 2 ? 'medium' : 'low';
+
+                    container.innerHTML += `
+                        <div class="alert-item ${severityClass}">
+                            <div class="alert-header">
+                                <span class="alert-type">${alert.type}</span>
+                                <span class="alert-severity">Severity: ${alert.severity}/5</span>
+                            </div>
+                            <div class="alert-message">${alert.message}</div>
+                            <div class="alert-time">${alert.timestamp}</div>
+                        </div>
+                    `;
+                });
+            } catch (err) {
+                document.getElementById('alerts-container').innerHTML = `
+                    <div class="alert-item error">⚠ Error loading alerts</div>
+                `;
+            }
+        }
+
+        // 📝 تحديث القيم كل 5 ثواني
+        setInterval(() => {
+            const now = new Date();
+            document.getElementById('time-remaining-value').textContent =
+                now.toLocaleTimeString('en-US', { hour12: false });
+
+            trafficChart.data.labels.push(now.toLocaleTimeString('en-US', { hour12: false }));
+            trafficChart.data.datasets[0].data.push(Math.floor(Math.random() * 1000 + 1000));
+            if (trafficChart.data.labels.length > 10) {
+                trafficChart.data.labels.shift();
+                trafficChart.data.datasets[0].data.shift();
+            }
+            trafficChart.update();
+
+            loadAlerts();
+        }, 5000);
+
+        // 📝 تنفيذ أول تحميل
+        loadAlerts();
+    </script>
+</body>
+
+</html>

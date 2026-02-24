@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file>icons/app_icon.png</file>
+        <file>icons/settings.png</file>
+        <file>icons/scan.png</file>
+    </qresource>
+</RCC>
