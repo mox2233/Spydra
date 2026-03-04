@@ -2731,7 +2731,7 @@ class NetworkMonitoringTab(QWidget):
 
         # التصميم الرئيسي
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setContentsMargins(4, 4, 4, 4)
         main_layout.setSpacing(0)
 
 
@@ -2980,22 +2980,18 @@ class LiveMonitorTab(QWidget):
         """🎨 إعداد واجهة المستخدم لعلامة التبويب Live Monitor"""
         # 🧭 التخطيط الرئيسي
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(8, 8, 8, 8)
+        main_layout.setSpacing(6)
 
-        # 🧰 قسم أدوات التحكم
         controls = self._build_controls()
-        main_layout.addWidget(controls, 1)
+        main_layout.addWidget(controls, 0)
 
-        # 📊 جدول عرض الحزم
         table_view = self._build_table_view()
-        main_layout.addWidget(table_view, 6)
+        main_layout.addWidget(table_view, 7)
 
-        # 🧩 التبويبات السفلية (رسوم - بروتوكولات - تحليل الحزم...)
         subtabs = self._build_subtabs()
-        main_layout.addWidget(subtabs, 2)
+        main_layout.addWidget(subtabs, 3)
 
-        # ✅ تطبيق التخطيط
         self.setLayout(main_layout)
 
     def _build_controls(self) -> QtWidgets.QGroupBox:
@@ -3004,36 +3000,60 @@ class LiveMonitorTab(QWidget):
             QGroupBox {
                 font-weight: 700;
                 color: #00bcd4;
-                border: none;
+                border: 1px solid #152540;
                 border-radius: 14px;
-                margin-top: 6px;
-                background-color: #111d30;
-                padding: 14px;
+                margin-top: 8px;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #0e1830, stop:1 #0a1222);
+                padding: 18px;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
                 left: 14px;
-                padding: 4px 14px;
-                color: #4dd0e1;
-                background-color: #0d1525;
-                border: none;
+                padding: 5px 16px;
+                color: #00e5ff;
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #0e1830, stop:1 #101e35);
+                border: 1px solid #152540;
                 border-radius: 8px;
+                font-size: 13px;
             }
         """)
 
         layout = QtWidgets.QHBoxLayout()
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(12)
+        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setSpacing(10)
 
-        lbl_s = "color: #7890a8; font-weight: 600; font-size: 12px; border: none;"
-        combo_s = "QComboBox { background-color: #0d1525; border: none; border-radius: 8px; padding: 8px 12px; color: #d0d8e8; font-size: 13px; } QComboBox:hover { background-color: #152238; } QComboBox::drop-down { border: none; width: 24px; }"
-        input_s = "QLineEdit { background-color: #0d1525; border: none; border-radius: 8px; padding: 8px 12px; color: #d0d8e8; font-size: 13px; } QLineEdit:focus { background-color: #152238; }"
-        btn_b = "border: none; border-radius: 10px; font-weight: 600; font-size: 12px; padding: 8px 14px;"
+        lbl_s = "color: #6880a0; font-weight: 600; font-size: 12px; border: none; padding: 0 4px;"
+        combo_s = """QComboBox {
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0c1525, stop:1 #0a1220);
+            border: 1px solid #1a2d50;
+            border-radius: 8px;
+            padding: 8px 14px;
+            color: #d0d8e8;
+            font-size: 13px;
+        }
+        QComboBox:hover { border-color: rgba(0, 188, 212, 0.25); }
+        QComboBox:focus { border-color: rgba(0, 188, 212, 0.5); background: #0e1a30; }
+        QComboBox::drop-down { border: none; width: 26px; }"""
+
+        input_s = """QLineEdit {
+            background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0c1525, stop:1 #0a1220);
+            border: 1px solid #1a2d50;
+            border-radius: 8px;
+            padding: 8px 14px;
+            color: #d0d8e8;
+            font-size: 13px;
+        }
+        QLineEdit:hover { border-color: rgba(0, 188, 212, 0.25); }
+        QLineEdit:focus { border-color: rgba(0, 188, 212, 0.5); background: #0e1a30; }"""
+
+        btn_b = "border: 1px solid transparent; border-radius: 8px; font-weight: 600; font-size: 12px; padding: 9px 16px;"
 
         self.mode_combo = QtWidgets.QComboBox()
         self.mode_combo.addItems(["Local Capture", "Remote Capture"])
         self.mode_combo.currentIndexChanged.connect(self.toggle_remote_ip_field)
-        self.mode_combo.setFixedWidth(135)
+        self.mode_combo.setFixedWidth(140)
         self.mode_combo.setStyleSheet(combo_s)
         ml = QtWidgets.QLabel("Mode:")
         ml.setStyleSheet(lbl_s)
@@ -3043,12 +3063,12 @@ class LiveMonitorTab(QWidget):
         self.agent_ip_input = QtWidgets.QLineEdit()
         self.agent_ip_input.setPlaceholderText("Agent IP...")
         self.agent_ip_input.setVisible(False)
-        self.agent_ip_input.setFixedWidth(120)
+        self.agent_ip_input.setFixedWidth(130)
         self.agent_ip_input.setStyleSheet(input_s)
         layout.addWidget(self.agent_ip_input)
 
         self.interface_combo = QtWidgets.QComboBox()
-        self.interface_combo.setFixedWidth(180)
+        self.interface_combo.setFixedWidth(190)
         self.interface_combo.setStyleSheet(combo_s)
         il = QtWidgets.QLabel("Iface:")
         il.setStyleSheet(lbl_s)
@@ -3057,52 +3077,51 @@ class LiveMonitorTab(QWidget):
 
         self.filter_input = QtWidgets.QLineEdit()
         self.filter_input.setPlaceholderText("Filter (e.g. tcp port 80)")
-        self.filter_input.setMinimumWidth(200)
+        self.filter_input.setMinimumWidth(220)
         self.filter_input.setStyleSheet(input_s)
         self.filter_input.returnPressed.connect(self._apply_filter)
         fl = QtWidgets.QLabel("Filter:")
         fl.setStyleSheet(lbl_s)
         layout.addWidget(fl)
-        layout.addWidget(self.filter_input)
+        layout.addWidget(self.filter_input, 1)
 
         apply_filter_btn = QtWidgets.QPushButton("Apply")
-        apply_filter_btn.setFixedWidth(75)
-        apply_filter_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(63, 81, 181, 0.15); color: #7986cb; {btn_b} }} QPushButton:hover {{ background-color: rgba(63, 81, 181, 0.28); color: #9fa8da; }}")
+        apply_filter_btn.setFixedWidth(78)
+        apply_filter_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(63, 81, 181, 0.12); color: #7986cb; border: 1px solid rgba(63, 81, 181, 0.15); {btn_b} }} QPushButton:hover {{ background-color: rgba(63, 81, 181, 0.25); color: #9fa8da; border-color: rgba(63, 81, 181, 0.30); }}")
         apply_filter_btn.clicked.connect(self._apply_filter)
         layout.addWidget(apply_filter_btn)
 
-        self.start_btn = QtWidgets.QPushButton("▶ Start")
-        self.start_btn.setFixedWidth(88)
-        self.start_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(16, 185, 129, 0.12); color: #34d399; {btn_b} }} QPushButton:hover {{ background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; }}")
+        self.start_btn = QtWidgets.QPushButton("Start")
+        self.start_btn.setFixedWidth(80)
+        self.start_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(16, 185, 129, 0.10); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.12); {btn_b} }} QPushButton:hover {{ background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.30); }}")
         self.start_btn.clicked.connect(self.start_capture)
         layout.addWidget(self.start_btn)
 
-        self.stop_btn = QtWidgets.QPushButton("⏹ Stop")
-        self.stop_btn.setFixedWidth(88)
+        self.stop_btn = QtWidgets.QPushButton("Stop")
+        self.stop_btn.setFixedWidth(80)
         self.stop_btn.setEnabled(False)
-        self.stop_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(239, 68, 68, 0.12); color: #f87171; {btn_b} }} QPushButton:hover {{ background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; }}")
+        self.stop_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(239, 68, 68, 0.10); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.12); {btn_b} }} QPushButton:hover {{ background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; border-color: rgba(239, 68, 68, 0.30); }}")
         self.stop_btn.clicked.connect(self.stop_capture)
         layout.addWidget(self.stop_btn)
 
-        self.export_btn = QtWidgets.QPushButton("📤 Export")
-        self.export_btn.setFixedWidth(88)
-        self.export_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(0, 188, 212, 0.10); color: #4dd0e1; {btn_b} }} QPushButton:hover {{ background-color: rgba(0, 188, 212, 0.20); color: #80deea; }}")
+        self.export_btn = QtWidgets.QPushButton("Export")
+        self.export_btn.setFixedWidth(80)
+        self.export_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(0, 188, 212, 0.08); color: #4dd0e1; border: 1px solid rgba(0, 188, 212, 0.10); {btn_b} }} QPushButton:hover {{ background-color: rgba(0, 188, 212, 0.18); color: #80deea; border-color: rgba(0, 188, 212, 0.25); }}")
         self.export_btn.clicked.connect(self.export_to_csv)
         layout.addWidget(self.export_btn)
 
-        self.clear_btn = QtWidgets.QPushButton("🗑 Clear")
-        self.clear_btn.setFixedWidth(88)
-        self.clear_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(148, 163, 184, 0.08); color: #94a3b8; {btn_b} }} QPushButton:hover {{ background-color: rgba(148, 163, 184, 0.15); color: #cbd5e1; }}")
+        self.clear_btn = QtWidgets.QPushButton("Clear")
+        self.clear_btn.setFixedWidth(72)
+        self.clear_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(148, 163, 184, 0.06); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.08); {btn_b} }} QPushButton:hover {{ background-color: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.20); }}")
         self.clear_btn.clicked.connect(self.clear_table)
         layout.addWidget(self.clear_btn)
 
-        refresh_btn = QtWidgets.QPushButton("🔄")
-        refresh_btn.setFixedWidth(42)
-        refresh_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(148, 163, 184, 0.06); color: #64748b; {btn_b} }} QPushButton:hover {{ background-color: rgba(0, 188, 212, 0.12); color: #4dd0e1; }}")
+        refresh_btn = QtWidgets.QPushButton("Refresh")
+        refresh_btn.setFixedWidth(72)
+        refresh_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(148, 163, 184, 0.04); color: #4e6b8a; border: 1px solid rgba(148, 163, 184, 0.06); {btn_b} }} QPushButton:hover {{ background-color: rgba(0, 188, 212, 0.10); color: #4dd0e1; border-color: rgba(0, 188, 212, 0.15); }}")
         refresh_btn.clicked.connect(self.refresh_interfaces)
         layout.addWidget(refresh_btn)
 
-        layout.addStretch()
         grp.setLayout(layout)
         return grp
 
@@ -3193,11 +3212,11 @@ class LiveMonitorTab(QWidget):
                 return dummy
 
         # Analysis sub-tabs
-        self.sub_tabs.addTab(create_tab(TrafficGraphSubTab, "Traffic Graph"), "📊 Traffic Graph")
-        self.sub_tabs.addTab(create_tab(ProtocolDistributionSubTab, "Protocols"), "📈 Protocols")
-        self.sub_tabs.addTab(create_tab(TopTalkersSubTab, "Top Talkers"), "💬 Top Talkers")
+        self.sub_tabs.addTab(create_tab(TrafficGraphSubTab, "Traffic Graph"), "Traffic Graph")
+        self.sub_tabs.addTab(create_tab(ProtocolDistributionSubTab, "Protocols"), "Protocols")
+        self.sub_tabs.addTab(create_tab(TopTalkersSubTab, "Top Talkers"), "Top Talkers")
         self.sub_tabs.addTab(create_tab(PacketInspectorTab, "Packet Inspector", is_inspector=True),
-                             "🧩 Packet Inspector")
+                             "Packet Inspector")
 
         return self.sub_tabs
 
@@ -4718,9 +4737,7 @@ class OverviewSubTab(QWidget):
             metrics_grid.addWidget(card, row, col)
             ai_cards.append(card)
 
-        # Staggered fade-in animations
-        for i, card in enumerate(ai_cards):
-            fade_in_widget(card, duration=450, delay=70 * i)
+
 
         main_layout.addWidget(metrics_container)
 
@@ -5689,11 +5706,11 @@ class AITab(QWidget):
         self.models_tab = TrainingModelsSubTab(self.thread_manager)
         self.sandbox_tab = SandboxAnalysisSubTab(self.thread_manager)
 
-        self.sub_tabs.addTab(self.overview_tab, "📊 Overview")
-        self.sub_tabs.addTab(self.alerts_tab, "🚨 Live Alerts")
-        self.sub_tabs.addTab(self.rules_tab, "🛡️ Detection Rules")
-        self.sub_tabs.addTab(self.models_tab, "📈 ML Training")
-        self.sub_tabs.addTab(self.sandbox_tab, "🔍 Sandbox")
+        self.sub_tabs.addTab(self.overview_tab, "Overview")
+        self.sub_tabs.addTab(self.alerts_tab, "Live Alerts")
+        self.sub_tabs.addTab(self.rules_tab, "Detection Rules")
+        self.sub_tabs.addTab(self.models_tab, "ML Training")
+        self.sub_tabs.addTab(self.sandbox_tab, "Sandbox")
 
         main_layout.addWidget(self.sub_tabs)
 
@@ -10497,72 +10514,216 @@ class MainWindow(QMainWindow):
         self.title_bar.setObjectName("CustomTitleBar")
         self.central_layout.addWidget(self.title_bar)
 
-    def setup_tabs(self):
-        """تهيئة وتكوين واجهة علامات التبويب الرئيسية (QTabWidget) وربطها بالمكونات"""
+    @staticmethod
+    def _draw_icon(draw_func, color="#5e8ab4", size=64):
+        """Create a QIcon by drawing with QPainter for crisp, clear icons."""
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.transparent)
+        p = QPainter(pixmap)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        pen = QPen(QColor(color))
+        pen.setWidthF(size / 12.0)
+        pen.setCapStyle(Qt.RoundCap)
+        pen.setJoinStyle(Qt.RoundJoin)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        draw_func(p, size)
+        p.end()
+        return QIcon(pixmap)
 
-        # 1. تهيئة QTabWidget
+    def setup_tabs(self):
+        """Initialize main tab widget with hand-drawn icons and animations"""
+
         self.tabs = QTabWidget()
         self.tabs.setFont(QFont("Segoe UI", 10))
         self.tabs.setDocumentMode(True)
         self.tabs.setTabPosition(QTabWidget.North)
+        self.tabs.setIconSize(QSize(22, 22))
 
-        # تطبيق أنماط CSS لعلامات التبويب
+        # Make tabs expand to fill the full width evenly
+        self.tabs.tabBar().setExpanding(True)
+
+        # Connect tab change for animation
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+
         self.tabs.setStyleSheet("""
             QTabWidget::pane {
                 border: none;
                 background: transparent;
+                top: 0px;
+            }
+            QTabBar {
+                qproperty-drawBase: 0;
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #0a1220, stop:1 #080e1a);
+                border-bottom: 1px solid #12203a;
             }
             QTabBar::tab {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #0e1628, stop:1 #0a1020);
+                background: transparent;
                 color: #4e6b8a;
-                padding: 10px 24px;
-                margin: 2px;
-                border-radius: 8px;
-                border: 1px solid rgba(0, 188, 212, 0.04);
+                padding: 14px 8px;
+                margin: 0px;
+                border: none;
+                border-bottom: 3px solid transparent;
+                border-radius: 0px;
                 font-weight: 600;
                 font-size: 13px;
             }
             QTabBar::tab:selected {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #0d2435, stop:1 #0a1828);
+                    stop:0 rgba(0, 229, 255, 0.08), stop:1 transparent);
                 color: #00e5ff;
-                font-weight: bold;
-                border: 1px solid rgba(0, 229, 255, 0.18);
+                font-weight: 700;
                 border-bottom: 3px solid #00e5ff;
             }
-            QTabBar::tab:hover {
+            QTabBar::tab:hover:!selected {
                 background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #142035, stop:1 #0e1628);
-                color: #8ab0d0;
+                    stop:0 rgba(0, 188, 212, 0.04), stop:1 transparent);
+                color: #7aa0c0;
+                border-bottom: 3px solid rgba(0, 188, 212, 0.30);
+            }
+            QTabBar::tab:first {
+                margin-left: 6px;
+            }
+            QTabBar::tab:last {
+                margin-right: 6px;
             }
         """)
 
         self.logs_controller = LogsTabController()
 
-        self.tabs.addTab(DashboardTab(self.data_fetcher), "Dashboard")
+        # --- Hand-drawn icon functions ---
+        def _ico_dashboard(p, s):
+            m, g = s * 0.18, s * 0.08
+            w = (s - 2 * m - g) / 2
+            p.drawRoundedRect(QRectF(m, m, w, w), s * 0.06, s * 0.06)
+            p.drawRoundedRect(QRectF(m + w + g, m, w, w), s * 0.06, s * 0.06)
+            p.drawRoundedRect(QRectF(m, m + w + g, w, w), s * 0.06, s * 0.06)
+            p.drawRoundedRect(QRectF(m + w + g, m + w + g, w, w), s * 0.06, s * 0.06)
 
-        self.tabs.addTab(NetworkMonitoringTab(self.data_fetcher), "Network Monitoring")
+        def _ico_network(p, s):
+            m = s * 0.15
+            cy = s * 0.5
+            pts = [
+                (m, cy),
+                (s * 0.30, cy),
+                (s * 0.40, s * 0.80),
+                (s * 0.60, s * 0.20),
+                (s * 0.70, cy),
+                (s - m, cy)
+            ]
+            path = QPainterPath()
+            path.moveTo(pts[0][0], pts[0][1])
+            for pt in pts[1:]:
+                path.lineTo(pt[0], pt[1])
+            p.drawPath(path)
 
-        self.tabs.addTab(AlertsAndLogsTab(self.data_fetcher, self.logs_controller), "Alerts & Logs")
+        def _ico_bell(p, s):
+            cx = s * 0.5
+            p.drawEllipse(QRectF(cx - s * 0.05, s * 0.12, s * 0.10, s * 0.10))
+            path = QPainterPath()
+            path.moveTo(s * 0.20, s * 0.60)
+            path.quadTo(s * 0.20, s * 0.30, cx, s * 0.22)
+            path.quadTo(s * 0.80, s * 0.30, s * 0.80, s * 0.60)
+            path.lineTo(s * 0.85, s * 0.70)
+            path.lineTo(s * 0.15, s * 0.70)
+            path.closeSubpath()
+            p.drawPath(path)
+            p.drawLine(int(s * 0.40), int(s * 0.75), int(s * 0.60), int(s * 0.75))
+            p.drawArc(QRectF(s * 0.38, s * 0.72, s * 0.24, s * 0.16), 0, -180 * 16)
 
-        self.tabs.addTab(MonitoredDevicesTab(self.data_fetcher), "Monitored Devices")
+        def _ico_monitor(p, s):
+            m = s * 0.12
+            p.drawRoundedRect(QRectF(m, s * 0.18, s - 2 * m, s * 0.48), s * 0.05, s * 0.05)
+            cx = s * 0.5
+            p.drawLine(int(cx), int(s * 0.66), int(cx), int(s * 0.78))
+            p.drawLine(int(s * 0.32), int(s * 0.78), int(s * 0.68), int(s * 0.78))
 
-        self.tabs.addTab(AITab(self.ai), "AI")
+        def _ico_cpu(p, s):
+            m = s * 0.22
+            box = QRectF(m, m, s - 2 * m, s - 2 * m)
+            p.drawRoundedRect(box, s * 0.05, s * 0.05)
+            inner_m = s * 0.35
+            p.drawRoundedRect(QRectF(inner_m, inner_m, s - 2 * inner_m, s - 2 * inner_m), s * 0.03, s * 0.03)
+            pin_len = s * 0.08
+            for frac in [0.38, 0.62]:
+                pos = s * frac
+                p.drawLine(int(pos), int(m - pin_len), int(pos), int(m))
+                p.drawLine(int(pos), int(s - m), int(pos), int(s - m + pin_len))
+                p.drawLine(int(m - pin_len), int(pos), int(m), int(pos))
+                p.drawLine(int(s - m), int(pos), int(s - m + pin_len), int(pos))
 
-        self.tabs.addTab(StatisticsTab(), "Statistics")
+        def _ico_barchart(p, s):
+            m, b = s * 0.18, s * 0.80
+            p.drawLine(int(m), int(b), int(s - m), int(b))
+            bw = s * 0.12
+            bars = [(0.28, 0.45), (0.45, 0.25), (0.62, 0.55)]
+            for cx_frac, top_frac in bars:
+                x = s * cx_frac - bw / 2
+                top = s * top_frac
+                p.drawRoundedRect(QRectF(x, top, bw, b - top), s * 0.03, s * 0.03)
 
-        # التقارير
-        self.tabs.addTab(ReportsTab(), "Reports")
+        def _ico_file(p, s):
+            m = s * 0.20
+            fold = s * 0.18
+            path = QPainterPath()
+            path.moveTo(s * 0.65, m)
+            path.lineTo(m, m)
+            path.lineTo(m, s - m)
+            path.lineTo(s - m, s - m)
+            path.lineTo(s - m, m + fold)
+            path.lineTo(s * 0.65, m)
+            path.moveTo(s * 0.65, m)
+            path.lineTo(s * 0.65, m + fold)
+            path.lineTo(s - m, m + fold)
+            p.drawPath(path)
+            line_l, line_r = s * 0.32, s * 0.68
+            p.drawLine(int(line_l), int(s * 0.52), int(line_r), int(s * 0.52))
+            p.drawLine(int(line_l), int(s * 0.64), int(line_r), int(s * 0.64))
 
-        # الإعدادات
-        self.tabs.addTab(SettingsTab(self.server_manager), "Settings")
+        def _ico_gear(p, s):
+            cx, cy, r = s * 0.5, s * 0.5, s * 0.14
+            p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
+            import math
+            teeth = 8
+            r_out = s * 0.36
+            r_in = s * 0.28
+            for i in range(teeth):
+                angle = i * (2 * math.pi / teeth) - math.pi / 2
+                x1 = cx + r_in * math.cos(angle)
+                y1 = cy + r_in * math.sin(angle)
+                x2 = cx + r_out * math.cos(angle)
+                y2 = cy + r_out * math.sin(angle)
+                p.drawLine(int(x1), int(y1), int(x2), int(y2))
+            p.drawEllipse(QRectF(cx - r_in, cy - r_in, r_in * 2, r_in * 2))
 
-        # حول البرنامج
-        self.tabs.addTab(AboutTab(), "About")
+        def _ico_info(p, s):
+            cx, cy, r = s * 0.5, s * 0.5, s * 0.32
+            p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
+            p.drawLine(int(cx), int(s * 0.45), int(cx), int(s * 0.65))
+            p.drawEllipse(QRectF(cx - s * 0.03, s * 0.32, s * 0.06, s * 0.06))
 
-        # 3. إضافة علامة التبويب إلى التخطيط المركزي
+        ico = self._draw_icon
+        c_normal = "#5e8ab4"
+
+        self.tabs.addTab(DashboardTab(self.data_fetcher), ico(_ico_dashboard, c_normal), "Dashboard")
+        self.tabs.addTab(NetworkMonitoringTab(self.data_fetcher), ico(_ico_network, c_normal), "Network")
+        self.tabs.addTab(AlertsAndLogsTab(self.data_fetcher, self.logs_controller), ico(_ico_bell, c_normal), "Alerts & Logs")
+        self.tabs.addTab(MonitoredDevicesTab(self.data_fetcher), ico(_ico_monitor, c_normal), "Devices")
+        self.tabs.addTab(AITab(self.ai), ico(_ico_cpu, c_normal), "AI")
+        self.tabs.addTab(StatisticsTab(), ico(_ico_barchart, c_normal), "Statistics")
+        self.tabs.addTab(ReportsTab(), ico(_ico_file, c_normal), "Reports")
+        self.tabs.addTab(SettingsTab(self.server_manager), ico(_ico_gear, c_normal), "Settings")
+        self.tabs.addTab(AboutTab(), ico(_ico_info, c_normal), "About")
+
         self.central_layout.addWidget(self.tabs, stretch=1)
+
+    def _on_tab_changed(self, index):
+        """Animate tab content when switching tabs."""
+        widget = self.tabs.widget(index)
+        if widget:
+            fade_in_widget(widget, duration=350, delay=0)
 
     def setup_status_bar(self):
         """Custom floating status notification widget (no bottom bar)."""
