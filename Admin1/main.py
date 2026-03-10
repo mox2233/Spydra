@@ -10,12 +10,12 @@ import logging
 import faulthandler
 import os
 from PyQt5.QtCore import QObject, pyqtSignal, pyqtSlot, Qt, QMetaObject, Q_ARG
-from PyQt5.QtCore import QAbstractTableModel, Qt, QModelIndex, QTimer, QPropertyAnimation, QEasingCurve, QSequentialAnimationGroup, QParallelAnimationGroup
+from PyQt5.QtCore import QAbstractTableModel, Qt, QModelIndex, QTimer
 from PyQt5.QtGui import QColor, QFont
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel,
     QComboBox, QLineEdit, QPushButton, QTableView, QHeaderView,
-    QAbstractItemView, QTabWidget, QMessageBox, QDialog, QGraphicsOpacityEffect
+    QAbstractItemView, QTabWidget, QMessageBox, QDialog
 )
 
 
@@ -30,26 +30,9 @@ from PyQt5.QtWidgets import (
     QAbstractItemView, QFrame, QGridLayout, QGroupBox, QTextEdit,
     QSplitter, QFormLayout, QCheckBox, QProgressBar, QMessageBox, QFileDialog
 )
-from PyQt5.QtCore import Qt, pyqtSlot, QPropertyAnimation, QEasingCurve
+from PyQt5.QtCore import Qt, pyqtSlot
 from PyQt5.QtGui import QColor, QPainter, QBrush, QFont
 
-
-def fade_in_widget(widget, duration=400, delay=0):
-    """Apply a smooth fade-in animation to a widget."""
-    effect = QGraphicsOpacityEffect(widget)
-    widget.setGraphicsEffect(effect)
-    effect.setOpacity(0.0)
-    anim = QPropertyAnimation(effect, b"opacity", widget)
-    anim.setStartValue(0.0)
-    anim.setEndValue(1.0)
-    anim.setDuration(duration)
-    anim.setEasingCurve(QEasingCurve.OutCubic)
-    if delay > 0:
-        QTimer.singleShot(delay, anim.start)
-    else:
-        anim.start()
-    widget._fade_anim = anim
-    return anim
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGroupBox, QLabel,
@@ -269,14 +252,8 @@ class DataFetcher(QObject):
     - اتصال آمن وموثوق بالسيرفر
     - معالجة موحدة لجميع طلبات API
     - إدارة فعالة للأخطاء وحالة التحميل
-    - توافق كامل مع كلاسات الواجهة الأمامية (مثل TrafficGraphSubTab)
+    - توافق كامل مع كلاسات الواجهة الأمامية
 
-    الميزات الرئيسية:
-    - إعادة المحاولة التلقائية مع زيادة زمنية تدريجية
-    - تخزين مؤقت للبيانات التي لا تتغير بسرعة
-    - واجهة موحدة لجميع طلبات المراقبة
-    - معالجة دقيقة لأنواع الأخطاء المختلفة
-    - توثيق كامل للطلبات والاستجابات
     """
 
 
@@ -643,43 +620,93 @@ class DataFetcher(QObject):
         self._make_request("/api/policies/applied", "GET", tag="applied_policies")
 
     def _normalize_response(self, tag: str, json_data: Union[list, dict]) -> Union[list, dict]:
+        if isinstance(json_data, dict):
+            possible_keys = ["data", "packets", "results", "devices", "agents", "connections"]
+            for key in possible_keys:
+                if key in json_data and isinstance(json_data[key], list):
+                    json_data = json_data[key]
+                    break
+
+        if tag == "packets":
+            if not isinstance(json_data, list):
+                print(
+                    f"BACKEND_ERROR [{tag}]: Expected data type 'list' but received '{type(json_data)}'. Data content: {json_data}")
+                return []
+
+            if not json_data:
+                return []
+
+            normalized_packets = []
+            for item in json_data:
+                if not isinstance(item, dict):
+                    continue
+
+                src = item.get("src") or item.get("src_ip") or item.get("source_ip") or "0.0.0.0"
+                dst = item.get("dst") or item.get("dst_ip") or item.get("dest_ip") or "0.0.0.0"
+                proto = item.get("proto") or item.get("protocol") or "TCP"
+                length = item.get("len") or item.get("length") or item.get("size") or 0
+
+                item["src"] = src
+                item["dst"] = dst
+                item["proto"] = proto
+                item["len"] = length
+
+                item.setdefault("type", "Data")
+                item.setdefault("flags", "-")
+                item.setdefault("ttl", "N/A")
+                item.setdefault("window", "N/A")
+                item.setdefault("src_port", "")
+                item.setdefault("dst_port", "")
+                item.setdefault("time", item.get("timestamp", ""))
+
+                normalized_packets.append(item)
+
+            return normalized_packets
+
         if tag == "protocol_distribution":
             result = {}
             if isinstance(json_data, dict):
                 for k, v in json_data.items():
                     try:
-                        result[str(k)] = int(v) if not isinstance(v, dict) else 0
+                        result[str(k)] = int(v) if isinstance(v, (int, float, str)) and str(v).isdigit() else 0
                     except:
                         result[str(k)] = 0
             elif isinstance(json_data, list):
                 for item in json_data:
                     if isinstance(item, dict):
-                        k = str(item.get("protocol", "Unknown"))
-                        try:
-                            result[k] = int(item.get("count", 0))
-                        except:
-                            result[k] = 0
+                        k = str(item.get("protocol", item.get("name", "Unknown")))
+                        v = item.get("count", item.get("value", 0))
+                        result[k] = int(v)
+            else:
+                print(f"BACKEND_ERROR [{tag}]: Invalid format. Expected 'dict' or 'list', got '{type(json_data)}'")
             return result
 
         if tag == "top_talkers":
-            if not isinstance(json_data, list): return []
+            if not isinstance(json_data, list):
+                print(f"BACKEND_ERROR [{tag}]: Expected 'list', got '{type(json_data)}'")
+                return []
             result = []
             for talker in json_data:
                 if isinstance(talker, dict):
                     try:
                         result.append({
-                            "ip": str(talker.get("ip", "Unknown")),
-                            "bytes": int(talker.get("bytes", 0)),
+                            "ip": str(talker.get("ip", talker.get("source", "Unknown"))),
+                            "bytes": int(talker.get("bytes", talker.get("count", 0))),
                             "rank": int(talker.get("rank", 0))
                         })
-                    except:
-                        continue
+                    except Exception as e:
+                        print(f"PARSING_ERROR [{tag}]: Failed to parse item {talker} - {e}")
             return result
 
         if tag == "traffic_rate":
-            if not isinstance(json_data, dict): return {"rate_bps": 0, "timestamp": ""}
+            if not isinstance(json_data, dict):
+                print(f"BACKEND_ERROR [{tag}]: Expected 'dict', got '{type(json_data)}'")
+                return {"rate_bps": 0, "timestamp": ""}
+
             rate_val = json_data.get("rate_bps", 0)
-            if isinstance(rate_val, dict): rate_val = rate_val.get("rate_bps", 0)
+            if isinstance(rate_val, dict):
+                rate_val = rate_val.get("rate_bps", 0)
+
             try:
                 final_rate = int(rate_val)
             except:
@@ -687,31 +714,18 @@ class DataFetcher(QObject):
             return {"rate_bps": final_rate, "timestamp": str(json_data.get("timestamp", ""))}
 
         if tag == "traffic_graph":
-            if not isinstance(json_data, dict): return {"timestamps": [], "bytes": []}
+            if not isinstance(json_data, dict):
+                print(f"BACKEND_ERROR [{tag}]: Expected 'dict', got '{type(json_data)}'")
+                return {"timestamps": [], "bytes": []}
             return {
                 "timestamps": list(json_data.get("timestamps", [])),
                 "bytes": list(json_data.get("bytes", []))
             }
 
-        if tag in ["connections", "agents", "active_agents", "alerts", "devices", "packets"]:
-            if not isinstance(json_data, list): return []
-
-            if tag == "packets":
-                for item in json_data:
-                    if isinstance(item, dict):
-                        item.setdefault("src", "0.0.0.0")
-                        item.setdefault("dst", "0.0.0.0")
-                        item.setdefault("proto", "TCP")
-                        item.setdefault("len", 0)
-                        item.setdefault("type", "Data")
-                        item.setdefault("flags", "-")
-                        item.setdefault("ttl", "N/A")
-                        item.setdefault("window", "N/A")
-                        item.setdefault("src_port", "-")
-                        item.setdefault("dst_port", "-")
-                        item.setdefault("raw", "")
-                return json_data
-
+        if tag in ["connections", "agents", "active_agents", "alerts", "devices"]:
+            if not isinstance(json_data, list):
+                print(f"BACKEND_ERROR [{tag}]: Expected 'list', got '{type(json_data)}'")
+                return []
             return json_data
 
         if tag in ["system_insights", "logs"]:
@@ -1016,27 +1030,29 @@ class DataFetcher(QObject):
     def _process_api_response(self, tag: str, json_data: Union[list, dict]):
         try:
             if tag == "start_capture":
-                success = self._handle_capture_response(tag, json_data, "started", "Capture started successfully")
-                if success:
+                if self._handle_capture_response(tag, json_data, "started", "Capture started successfully"):
                     self.request_succeeded.emit(tag)
-                    print(f"✅ API Response Processed: {tag}")
+                    print(f"[SUCCESS] API Response Processed: {tag}")
                 return
 
-            elif tag == "stop_capture":
-                success = self._handle_capture_response(tag, json_data, "stopped", "Capture stopped successfully")
-                if success:
+            if tag == "stop_capture":
+                if self._handle_capture_response(tag, json_data, "stopped", "Capture stopped successfully"):
                     self.request_succeeded.emit(tag)
-                    print(f"✅ API Response Processed: {tag}")
+                    print(f"[SUCCESS] API Response Processed: {tag}")
                 return
 
             normalized_data = self._normalize_response(tag, json_data)
+
+            if hasattr(self, 'CACHE_TTL') and tag in self.CACHE_TTL:
+                self._store_in_cache(tag, normalized_data)
+
             self._emit_response(tag, normalized_data)
             self.request_succeeded.emit(tag)
-            print(f"✅ API Response Processed: {tag}")
+            print(f"[SUCCESS] API Response Processed: {tag}")
 
         except Exception as e:
             import traceback
-            print(f"❌ ERROR processing API response for {tag}. Exception: {e}")
+            print(f"[ERROR] Processing API response for {tag}. Exception: {e}")
             traceback.print_exc()
             self.error_occurred.emit(tag, str(e))
 
@@ -1047,19 +1063,22 @@ class DataFetcher(QObject):
                 self.capture_started.emit(True, success_message)
             else:
                 self.capture_stopped.emit(True, success_message)
-            print(f"✅ {success_message}")
+            print(f"[SUCCESS] {success_message}")
             return True
-        else:
+
+        if isinstance(json_data, dict):
             error_msg = json_data.get("error", f"Failed to {tag.split('_')[1]} capture")
+        else:
+            error_msg = f"Invalid response format for {tag}"
 
-            if tag == "start_capture":
-                self.capture_started.emit(False, error_msg)
-            else:
-                self.capture_stopped.emit(False, error_msg)
+        if tag == "start_capture":
+            self.capture_started.emit(False, error_msg)
+        else:
+            self.capture_stopped.emit(False, error_msg)
 
-            self.error_occurred.emit(tag, error_msg)
-            print(f"❌ {error_msg}")
-            return False
+        self.error_occurred.emit(tag, error_msg)
+        print(f"[ERROR] {error_msg}")
+        return False
     def _emit_response(self, tag: str, data: Union[list, dict]) -> None:
         try:
             signal_map = {
@@ -1229,191 +1248,133 @@ class DashboardTab(QWidget):
 
         layout.addLayout(header_layout)
 
-    def create_metric_card(self, title: str, value: str, color: str, icon_str: str = ""):
+    def create_metric_card(self, title: str, value: str, color: str):
         card = QWidget()
         card.setObjectName("metric-card")
-        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        card.setMinimumHeight(130)
+        card.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Minimum)
         card.setStyleSheet(f"""
             QWidget#metric-card {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1a263d, stop:1 #121a2f);
-                border-radius: 12px;
-                border: 1px solid rgba(255, 255, 255, 0.08);
+                background: {self.COLOR_CARD_BG};
+                border-radius: 8px;
+                padding: 12px;
+                border: 1px solid #37474f;
             }}
             QWidget#metric-card:hover {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1f2d47, stop:1 #152038);
                 border: 1px solid {color};
             }}
             QLabel#metric-title {{
-                color: #aeb9cc;
-                font-size: 14px;
-                font-weight: 700;
-                background: transparent;
-                border: none;
-            }}
-            QLabel#metric-icon {{
-                color: {color};
-                font-size: 24px;
-                background: transparent;
-                border: none;
+                color: {self.COLOR_TEXT_SECONDARY};
+                font-size: 12px;
+                font-weight: 600;
+                letter-spacing: 0.5px;
             }}
             QLabel#metric-value {{
                 color: {color};
-                font-size: 34px;
-                font-weight: 900;
-                background: transparent;
-                border: none;
+                font-size: 26px;
+                font-weight: bold;
+                margin-top: 6px;
             }}
         """)
 
         layout = QVBoxLayout(card)
-        layout.setSpacing(12)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(4)
+        layout.setContentsMargins(10, 8, 10, 8)
 
-        top_layout = QHBoxLayout()
-        icon_label = QLabel(icon_str)
-        icon_label.setObjectName("metric-icon")
         title_label = QLabel(title)
         title_label.setObjectName("metric-title")
-        
-        top_layout.addWidget(icon_label)
-        top_layout.addWidget(title_label)
-        top_layout.addStretch()
 
         value_label = QLabel(value)
         value_label.setObjectName("metric-value")
-        value_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         value_label.setWordWrap(True)
 
-        layout.addLayout(top_layout)
-        layout.addWidget(value_label)
-        layout.addStretch(1)
+        layout.addWidget(title_label, alignment=Qt.AlignLeft)
+        layout.addWidget(value_label, alignment=Qt.AlignLeft)
 
         return card, value_label
 
-    def create_small_metric_card(self, title: str, value: str, color: str, icon_str: str = ""):
+    def create_small_metric_card(self, title: str, value: str, color: str):
         card = QWidget()
         card.setObjectName("small-metric-card")
-        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        card.setMinimumHeight(100)
         card.setStyleSheet(f"""
             QWidget#small-metric-card {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1a263d, stop:1 #121a2f);
-                border-radius: 10px;
-                border: 1px solid rgba(255, 255, 255, 0.05);
-            }}
-            QWidget#small-metric-card:hover {{
-                background-color: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #1f2d47, stop:1 #152038);
-                border: 1px solid {color};
+                background-color: {self.COLOR_CARD_BG};
+                border-radius: 8px;
+                padding: 8px;
+                border: 1px solid #37474F;
             }}
             QLabel#small-metric-title {{
-                color: #8899b5;
-                font-size: 12px;
-                font-weight: 600;
-                background: transparent;
-                border: none;
-            }}
-            QLabel#small-metric-icon {{
-                color: {color};
-                font-size: 18px;
-                background: transparent;
-                border: none;
+                color: {self.COLOR_TEXT_SECONDARY};
+                font-size: 11px;
             }}
             QLabel#small-metric-value {{
                 color: {color};
-                font-size: 26px;
-                font-weight: 800;
-                background: transparent;
-                border: none;
+                font-size: 18px;
+                font-weight: bold;
             }}
         """)
 
         layout = QVBoxLayout(card)
-        layout.setSpacing(8)
-        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(2)
+        layout.setContentsMargins(8, 4, 8, 4)
 
-        top_layout = QHBoxLayout()
-        icon_label = QLabel(icon_str)
-        icon_label.setObjectName("small-metric-icon")
         title_label = QLabel(title)
         title_label.setObjectName("small-metric-title")
-        
-        top_layout.addWidget(icon_label)
-        top_layout.addWidget(title_label)
-        top_layout.addStretch()
 
         value_label = QLabel(value)
         value_label.setObjectName("small-metric-value")
-        value_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
 
-        layout.addLayout(top_layout)
-        layout.addWidget(value_label)
-        layout.addStretch(1)
+        layout.addWidget(title_label, alignment=Qt.AlignLeft)
+        layout.addWidget(value_label, alignment=Qt.AlignLeft)
+
+        card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         return card, value_label
 
     def _create_metric_cards(self, layout: QVBoxLayout):
         grid = QGridLayout()
-        grid.setSpacing(18)
-        grid.setContentsMargins(0, 0, 0, 10)
+        grid.setSpacing(15)
 
         self.alerts_card, self.metric_labels["alerts"] = self.create_metric_card("Total Alerts", "0", self.COLOR_DANGER)
         self.devices_card, self.metric_labels["devices"] = self.create_metric_card("Active Devices", "0", "#40c4ff")
-        self.traffic_card, self.metric_labels["traffic"] = self.create_metric_card("Traffic Volume", "0 Mbps", self.COLOR_SUCCESS)
-        
+        self.traffic_card, self.metric_labels["traffic"] = self.create_metric_card("Traffic Volume", "0 Mbps",
+                                                                                   self.COLOR_SUCCESS)
         self.flows_card, self.metric_labels["flows"] = self.create_metric_card("Flows / Volume", "0 / 0 MB", "#FFB74D")
         self.cpu_card, self.metric_labels["cpu"] = self.create_metric_card("System CPU", "0%", "#F06292")
         self.memory_card, self.metric_labels["memory"] = self.create_metric_card("System Memory", "0 MB", "#9575CD")
 
-        # Dense 3-column layout
         grid.addWidget(self.alerts_card, 0, 0)
         grid.addWidget(self.devices_card, 0, 1)
-        grid.addWidget(self.traffic_card, 0, 2)
-        grid.addWidget(self.flows_card, 1, 0)
-        grid.addWidget(self.cpu_card, 1, 1)
-        grid.addWidget(self.memory_card, 1, 2)
-
-        # Staggered fade-in animations
-        cards = [self.alerts_card, self.devices_card, self.traffic_card,
-                 self.flows_card, self.cpu_card, self.memory_card]
-        for i, card in enumerate(cards):
-            fade_in_widget(card, duration=500, delay=80 * i)
+        grid.addWidget(self.traffic_card, 1, 0)
+        grid.addWidget(self.flows_card, 1, 1)
+        grid.addWidget(self.cpu_card, 2, 0)
+        grid.addWidget(self.memory_card, 2, 1)
 
         layout.addLayout(grid)
 
     def _create_performance_group(self, layout: QVBoxLayout):
-        perf_group = QGroupBox(" Application & Network Metrics")
+        perf_group = QGroupBox("Application & Network Metrics")
         perf_group.setStyleSheet(f"""
             QGroupBox {{
                 color: {self.COLOR_PRIMARY};
                 font-weight: bold;
-                border: 1px solid rgba(0, 188, 212, 0.2);
-                border-radius: 12px;
-                margin-top: 24px;
-                padding: 24px 18px 18px 18px;
-                background-color: #0b111e;
-            }}
-            QGroupBox::title {{
-                subcontrol-origin: margin;
-                subcontrol-position: top left;
-                padding: 6px 18px;
-                margin-left: 14px;
-                color: #00e5ff;
-                font-weight: 700;
-                font-size: 13px;
-                background-color: #16243d;
-                border: 1px solid rgba(0, 188, 212, 0.3);
+                border: 1px solid {self.COLOR_PRIMARY};
                 border-radius: 8px;
+                margin-top: 10px;
+                padding-top: 20px;
+                background-color: {self.COLOR_CARD_BG};
             }}
         """)
 
         perf_layout = QHBoxLayout(perf_group)
-        perf_layout.setSpacing(15)
+        perf_layout.setSpacing(10)
 
         self.app_cpu_card, self.metric_labels["app_cpu"] = self.create_small_metric_card("App CPU", "0%", "#F06292")
-        self.app_mem_card, self.metric_labels["app_mem"] = self.create_small_metric_card("App Memory", "0 MB", "#9575CD")
-        self.app_threads_card, self.metric_labels["app_threads"] = self.create_small_metric_card("Threads", "0", "#FFB74D")
-        self.app_latency_card, self.metric_labels["app_latency"] = self.create_small_metric_card("Total Latency", "0 ms", "#FFD54F")
+        self.app_mem_card, self.metric_labels["app_mem"] = self.create_small_metric_card("App Memory", "0 MB",
+                                                                                         "#9575CD")
+        self.app_threads_card, self.metric_labels["app_threads"] = self.create_small_metric_card("Threads", "0",
+                                                                                                 "#FFB74D")
+        self.app_latency_card, self.metric_labels["app_latency"] = self.create_small_metric_card("Total Latency",
+                                                                                                 "0 ms", "#FFD54F")
 
         perf_layout.addWidget(self.app_cpu_card)
         perf_layout.addWidget(self.app_mem_card)
@@ -1427,7 +1388,7 @@ class DashboardTab(QWidget):
         charts_container.setStyleSheet("background-color: transparent;")
         charts_layout = QHBoxLayout(charts_container)
         charts_layout.setContentsMargins(0, 0, 0, 0)
-        charts_layout.setSpacing(22)
+        charts_layout.setSpacing(15)
 
         self.packet_series, self.risk_series, self.chart, self.axis_x, self.axis_y = self._create_packet_risk_chart()
         self.upload_series, self.download_series, self.speed_chart, _, speed_axis_y = self._create_speed_chart()
@@ -1456,9 +1417,9 @@ class DashboardTab(QWidget):
         chart_view.setMinimumHeight(min_height)
         chart_view.setStyleSheet(f"""
             QChartView {{
-                border-radius: 14px;
+                border-radius: 8px;
                 background-color: {self.COLOR_CARD_BG};
-                border: none;
+                border: 1px solid #37474F;
             }}
         """)
         return chart_view
@@ -1784,7 +1745,6 @@ class LogsTab(QWidget):
         self.logger = logging.getLogger(self.__class__.__name__)
         self._settings = QSettings("NetworkMonitor", "LogsTab")
 
-        # Track state for proper refresh logic
         self._last_log_count = 0
         self._last_filter_hash = None
         self._last_visible_row = 0
@@ -2668,7 +2628,6 @@ class AlertsTab(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
 
-        # Create table
         self.table = QTableWidget()
         self.table.setColumnCount(6)
         self.table.setHorizontalHeaderLabels(["ID", "Type", "Severity", "Message", "Timestamp", "Flow ID"])
@@ -2679,10 +2638,8 @@ class AlertsTab(QWidget):
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
 
-        # Add table to layout
         layout.addWidget(self.table)
 
-        # Add refresh button
         refresh_btn = QPushButton("Refresh Alerts")
         refresh_btn.clicked.connect(self.load_alerts)
         layout.addWidget(refresh_btn)
@@ -2731,7 +2688,7 @@ class NetworkMonitoringTab(QWidget):
 
         # التصميم الرئيسي
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(4, 4, 4, 4)
+        main_layout.setContentsMargins(10, 10, 10, 10)
         main_layout.setSpacing(0)
 
 
@@ -2767,7 +2724,7 @@ PROTOCOL_COLORS: Dict[str, QColor] = {
     "DNS": QColor("#C0392B"),
     "FTP": QColor("#DAA520"),
     "SSH": QColor("#1E90FF"),
-    "ARP": QColor("#A9A9A9"),     
+    "ARP": QColor("#A9A9A9"),
     "SMB": QColor("#556B7F"),
     "OTHERS": QColor("#D3D3D3"),
 }
@@ -2980,148 +2937,108 @@ class LiveMonitorTab(QWidget):
         """🎨 إعداد واجهة المستخدم لعلامة التبويب Live Monitor"""
         # 🧭 التخطيط الرئيسي
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(8, 8, 8, 8)
-        main_layout.setSpacing(6)
+        main_layout.setContentsMargins(15, 15, 15, 15)
+        main_layout.setSpacing(8)
 
+        # 🧰 قسم أدوات التحكم
         controls = self._build_controls()
-        main_layout.addWidget(controls, 0)
+        main_layout.addWidget(controls, 1)
 
+        # 📊 جدول عرض الحزم
         table_view = self._build_table_view()
-        main_layout.addWidget(table_view, 7)
+        main_layout.addWidget(table_view, 6)
 
+        # 🧩 التبويبات السفلية (رسوم - بروتوكولات - تحليل الحزم...)
         subtabs = self._build_subtabs()
-        main_layout.addWidget(subtabs, 3)
+        main_layout.addWidget(subtabs, 2)
 
+        # ✅ تطبيق التخطيط
         self.setLayout(main_layout)
 
     def _build_controls(self) -> QtWidgets.QGroupBox:
         grp = QtWidgets.QGroupBox("Live Capture Controls")
         grp.setStyleSheet("""
             QGroupBox {
-                font-weight: 700;
-                color: #00bcd4;
-                border: 1px solid #152540;
-                border-radius: 14px;
-                margin-top: 8px;
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #0e1830, stop:1 #0a1222);
-                padding: 18px;
+                font-weight: bold;
+                color: #00c3ff;
+                border: 1px solid #333;
+                border-radius: 6px;
+                margin-top: 6px;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
-                left: 14px;
-                padding: 5px 16px;
-                color: #00e5ff;
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
-                    stop:0 #0e1830, stop:1 #101e35);
-                border: 1px solid #152540;
-                border-radius: 8px;
-                font-size: 13px;
+                left: 10px;
+                padding: 0 4px;
             }
         """)
 
         layout = QtWidgets.QHBoxLayout()
-        layout.setContentsMargins(14, 14, 14, 14)
+        layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(10)
-
-        lbl_s = "color: #6880a0; font-weight: 600; font-size: 12px; border: none; padding: 0 4px;"
-        combo_s = """QComboBox {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0c1525, stop:1 #0a1220);
-            border: 1px solid #1a2d50;
-            border-radius: 8px;
-            padding: 8px 14px;
-            color: #d0d8e8;
-            font-size: 13px;
-        }
-        QComboBox:hover { border-color: rgba(0, 188, 212, 0.25); }
-        QComboBox:focus { border-color: rgba(0, 188, 212, 0.5); background: #0e1a30; }
-        QComboBox::drop-down { border: none; width: 26px; }"""
-
-        input_s = """QLineEdit {
-            background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #0c1525, stop:1 #0a1220);
-            border: 1px solid #1a2d50;
-            border-radius: 8px;
-            padding: 8px 14px;
-            color: #d0d8e8;
-            font-size: 13px;
-        }
-        QLineEdit:hover { border-color: rgba(0, 188, 212, 0.25); }
-        QLineEdit:focus { border-color: rgba(0, 188, 212, 0.5); background: #0e1a30; }"""
-
-        btn_b = "border: 1px solid transparent; border-radius: 8px; font-weight: 600; font-size: 12px; padding: 9px 16px;"
 
         self.mode_combo = QtWidgets.QComboBox()
         self.mode_combo.addItems(["Local Capture", "Remote Capture"])
         self.mode_combo.currentIndexChanged.connect(self.toggle_remote_ip_field)
-        self.mode_combo.setFixedWidth(140)
-        self.mode_combo.setStyleSheet(combo_s)
-        ml = QtWidgets.QLabel("Mode:")
-        ml.setStyleSheet(lbl_s)
-        layout.addWidget(ml)
+        self.mode_combo.setFixedWidth(130)
+        layout.addWidget(QtWidgets.QLabel("Mode:"))
         layout.addWidget(self.mode_combo)
 
         self.agent_ip_input = QtWidgets.QLineEdit()
         self.agent_ip_input.setPlaceholderText("Agent IP...")
         self.agent_ip_input.setVisible(False)
-        self.agent_ip_input.setFixedWidth(130)
-        self.agent_ip_input.setStyleSheet(input_s)
+        self.agent_ip_input.setFixedWidth(120)
         layout.addWidget(self.agent_ip_input)
 
         self.interface_combo = QtWidgets.QComboBox()
-        self.interface_combo.setFixedWidth(190)
-        self.interface_combo.setStyleSheet(combo_s)
-        il = QtWidgets.QLabel("Iface:")
-        il.setStyleSheet(lbl_s)
-        layout.addWidget(il)
+        self.interface_combo.setFixedWidth(180)
+        layout.addWidget(QtWidgets.QLabel("Iface:"))
         layout.addWidget(self.interface_combo)
 
         self.filter_input = QtWidgets.QLineEdit()
         self.filter_input.setPlaceholderText("Filter (e.g. tcp port 80)")
-        self.filter_input.setMinimumWidth(220)
-        self.filter_input.setStyleSheet(input_s)
+        self.filter_input.setMinimumWidth(200)
         self.filter_input.returnPressed.connect(self._apply_filter)
-        fl = QtWidgets.QLabel("Filter:")
-        fl.setStyleSheet(lbl_s)
-        layout.addWidget(fl)
-        layout.addWidget(self.filter_input, 1)
+        layout.addWidget(QtWidgets.QLabel("Filter:"))
+        layout.addWidget(self.filter_input)
 
         apply_filter_btn = QtWidgets.QPushButton("Apply")
-        apply_filter_btn.setFixedWidth(78)
-        apply_filter_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(63, 81, 181, 0.12); color: #7986cb; border: 1px solid rgba(63, 81, 181, 0.15); {btn_b} }} QPushButton:hover {{ background-color: rgba(63, 81, 181, 0.25); color: #9fa8da; border-color: rgba(63, 81, 181, 0.30); }}")
+        apply_filter_btn.setFixedWidth(70)
+        apply_filter_btn.setStyleSheet("background-color: #3f51b5; color: white; font-weight: bold; border-radius: 4px;")
         apply_filter_btn.clicked.connect(self._apply_filter)
         layout.addWidget(apply_filter_btn)
 
-        self.start_btn = QtWidgets.QPushButton("Start")
-        self.start_btn.setFixedWidth(80)
-        self.start_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(16, 185, 129, 0.10); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.12); {btn_b} }} QPushButton:hover {{ background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.30); }}")
+        self.start_btn = QtWidgets.QPushButton("▶ Start")
+        self.start_btn.setFixedWidth(85)
+        self.start_btn.setStyleSheet("background-color: #2e7d32; color: white; font-weight: bold; border-radius: 4px;")
         self.start_btn.clicked.connect(self.start_capture)
         layout.addWidget(self.start_btn)
 
-        self.stop_btn = QtWidgets.QPushButton("Stop")
-        self.stop_btn.setFixedWidth(80)
+        self.stop_btn = QtWidgets.QPushButton("⏹ Stop")
+        self.stop_btn.setFixedWidth(85)
         self.stop_btn.setEnabled(False)
-        self.stop_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(239, 68, 68, 0.10); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.12); {btn_b} }} QPushButton:hover {{ background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; border-color: rgba(239, 68, 68, 0.30); }}")
+        self.stop_btn.setStyleSheet("background-color: #c62828; color: white; font-weight: bold; border-radius: 4px;")
         self.stop_btn.clicked.connect(self.stop_capture)
         layout.addWidget(self.stop_btn)
 
-        self.export_btn = QtWidgets.QPushButton("Export")
-        self.export_btn.setFixedWidth(80)
-        self.export_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(0, 188, 212, 0.08); color: #4dd0e1; border: 1px solid rgba(0, 188, 212, 0.10); {btn_b} }} QPushButton:hover {{ background-color: rgba(0, 188, 212, 0.18); color: #80deea; border-color: rgba(0, 188, 212, 0.25); }}")
+        self.export_btn = QtWidgets.QPushButton("📤 Export")
+        self.export_btn.setFixedWidth(85)
+        self.export_btn.setStyleSheet("background-color: #00838f; color: white; font-weight: bold; border-radius: 4px;")
         self.export_btn.clicked.connect(self.export_to_csv)
         layout.addWidget(self.export_btn)
 
-        self.clear_btn = QtWidgets.QPushButton("Clear")
-        self.clear_btn.setFixedWidth(72)
-        self.clear_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(148, 163, 184, 0.06); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.08); {btn_b} }} QPushButton:hover {{ background-color: rgba(148, 163, 184, 0.14); color: #cbd5e1; border-color: rgba(148, 163, 184, 0.20); }}")
+        self.clear_btn = QtWidgets.QPushButton("🗑 Clear")
+        self.clear_btn.setFixedWidth(85)
+        self.clear_btn.setStyleSheet("background-color: #424242; color: white; font-weight: bold; border-radius: 4px;")
         self.clear_btn.clicked.connect(self.clear_table)
         layout.addWidget(self.clear_btn)
 
-        refresh_btn = QtWidgets.QPushButton("Refresh")
-        refresh_btn.setFixedWidth(72)
-        refresh_btn.setStyleSheet(f"QPushButton {{ background-color: rgba(148, 163, 184, 0.04); color: #4e6b8a; border: 1px solid rgba(148, 163, 184, 0.06); {btn_b} }} QPushButton:hover {{ background-color: rgba(0, 188, 212, 0.10); color: #4dd0e1; border-color: rgba(0, 188, 212, 0.15); }}")
+        refresh_btn = QtWidgets.QPushButton("🔄")
+        refresh_btn.setFixedWidth(40)
+        refresh_btn.setStyleSheet("background-color: #333; color: white; font-weight: bold; border-radius: 4px;")
         refresh_btn.clicked.connect(self.refresh_interfaces)
         layout.addWidget(refresh_btn)
 
+        layout.addStretch()
         grp.setLayout(layout)
         return grp
 
@@ -3212,11 +3129,11 @@ class LiveMonitorTab(QWidget):
                 return dummy
 
         # Analysis sub-tabs
-        self.sub_tabs.addTab(create_tab(TrafficGraphSubTab, "Traffic Graph"), "Traffic Graph")
-        self.sub_tabs.addTab(create_tab(ProtocolDistributionSubTab, "Protocols"), "Protocols")
-        self.sub_tabs.addTab(create_tab(TopTalkersSubTab, "Top Talkers"), "Top Talkers")
+        self.sub_tabs.addTab(create_tab(TrafficGraphSubTab, "Traffic Graph"), "📊 Traffic Graph")
+        self.sub_tabs.addTab(create_tab(ProtocolDistributionSubTab, "Protocols"), "📈 Protocols")
+        self.sub_tabs.addTab(create_tab(TopTalkersSubTab, "Top Talkers"), "💬 Top Talkers")
         self.sub_tabs.addTab(create_tab(PacketInspectorTab, "Packet Inspector", is_inspector=True),
-                             "Packet Inspector")
+                             "🧩 Packet Inspector")
 
         return self.sub_tabs
 
@@ -3312,7 +3229,7 @@ class LiveMonitorTab(QWidget):
             QMessageBox.information(self, "Filter Stored", f"Filter '{filter_string}' stored. It will be applied on capture start.")
 
     def _execute_safe_fetch(self):
-        if not self._is_tab_active() or not self.capturing:
+        if not self.capturing:
             return
         self.data_fetcher.fetch_packets(filter_string=self.current_filter, limit=100)
 
@@ -3345,6 +3262,7 @@ class LiveMonitorTab(QWidget):
         self._set_ui_state_starting()
         self.table_view.setSortingEnabled(False)
         self.last_seen_timestamp = 0.0
+        self._last_batch = []
 
         try:
             self.data_fetcher.fetch_start_capture(
@@ -3389,6 +3307,7 @@ class LiveMonitorTab(QWidget):
     def clear_table(self):
         self.packet_model.clear()
         self.last_seen_timestamp = 0.0
+        self._last_batch = []
 
     def _on_request_success(self, tag: str):
         if tag == "start_capture":
@@ -3469,7 +3388,7 @@ class LiveMonitorTab(QWidget):
 
         except Exception as e:
             import traceback
-            print(f"⚠️ UI Update Error: {e}")
+            print(f"UI Update Error: {e}")
             traceback.print_exc()
     def _set_ui_state_starting(self):
         self.start_btn.setEnabled(False)
@@ -4452,7 +4371,6 @@ class PacketInspectorTab(QtWidgets.QWidget):
         main_layout.setContentsMargins(6, 6, 6, 6)
         main_layout.setSpacing(6)
 
-        # 🟦 رأس بسيط مع العنوان وخط فاصل
         header_layout = QtWidgets.QVBoxLayout()
         header_layout.setSpacing(2)
 
@@ -4476,7 +4394,6 @@ class PacketInspectorTab(QtWidgets.QWidget):
         header_layout.addWidget(line)
         main_layout.addLayout(header_layout)
 
-        # 🌿 TreeWidget - لعرض تفاصيل البروتوكولات
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderLabels(["Field", "Value"])
         self.tree.header().setVisible(False)
@@ -4487,7 +4404,6 @@ class PacketInspectorTab(QtWidgets.QWidget):
         self.tree.setFocusPolicy(QtCore.Qt.NoFocus)
         self.tree.setVerticalScrollMode(QtWidgets.QAbstractItemView.ScrollPerPixel)
 
-        # ✨ تنسيق احترافي مع أسهم SVG مضمّنة
         self.tree.setStyleSheet("""
             QTreeWidget {
                 background-color: #141414;
@@ -4684,8 +4600,8 @@ class OverviewSubTab(QWidget):
         main_layout.setSpacing(25)
 
         header_frame = QFrame()
-        header_frame.setStyleSheet("background-color: #111d30; border-radius: 14px; border: none;")
-        header_frame.setFixedHeight(65)
+        header_frame.setStyleSheet("background-color: #1e293b; border-radius: 15px; border: 1px solid #334155;")
+        header_frame.setFixedHeight(70)
         header_layout = QHBoxLayout(header_frame)
         header_layout.setContentsMargins(20, 0, 20, 0)
 
@@ -4695,7 +4611,7 @@ class OverviewSubTab(QWidget):
 
         self.connection_indicator = StatusIndicator()
         self.connection_label = QLabel("SYSTEM IDLE")
-        self.connection_label.setStyleSheet("color: #64748b; font-weight: 700; font-size: 12px; letter-spacing: 1.5px;")
+        self.connection_label.setStyleSheet("color: #94a3b8; font-weight: 800; font-size: 12px; letter-spacing: 1.2px;")
 
         status_layout.addWidget(self.connection_indicator)
         status_layout.addWidget(self.connection_label)
@@ -4704,14 +4620,14 @@ class OverviewSubTab(QWidget):
 
         refresh_btn = QPushButton("🔄 Refresh Engine")
         refresh_btn.setCursor(Qt.PointingHandCursor)
-        refresh_btn.setFixedSize(150, 36)
+        refresh_btn.setFixedSize(140, 36)
         refresh_btn.setStyleSheet("""
             QPushButton { 
-                background-color: rgba(0, 188, 212, 0.08); color: #4dd0e1; border-radius: 10px; 
-                font-weight: 600; border: none; font-size: 12px; letter-spacing: 0.5px;
+                background-color: #334155; color: #f8fafc; border-radius: 8px; 
+                font-weight: bold; border: 1px solid #475569;
             }
-            QPushButton:hover { background-color: rgba(0, 188, 212, 0.15); color: #80deea; }
-            QPushButton:pressed { background-color: rgba(0, 188, 212, 0.25); }
+            QPushButton:hover { background-color: #475569; border-color: #64748b; }
+            QPushButton:pressed { background-color: #1e293b; }
         """)
         header_layout.addWidget(refresh_btn)
         main_layout.addWidget(header_frame)
@@ -4730,14 +4646,10 @@ class OverviewSubTab(QWidget):
             ("analysis_rate", "⚡ ANALYSIS RATE", "0/s", "#f59f00", 1, 2)
         ]
 
-        ai_cards = []
         for key, title, val, color, row, col in configs:
             card, val_lbl = self._create_modern_card(title, val, color)
             self.metric_labels[key] = {"value": val_lbl, "color": color}
             metrics_grid.addWidget(card, row, col)
-            ai_cards.append(card)
-
-
 
         main_layout.addWidget(metrics_container)
 
@@ -4766,24 +4678,23 @@ class OverviewSubTab(QWidget):
 
     def _create_modern_card(self, title, value, color):
         card = QFrame()
-        card.setMinimumHeight(110)
+        card.setMinimumHeight(120)
         card.setStyleSheet(f"""
             QFrame {{ 
-                background-color: #111d30; border-radius: 14px; 
-                border: none; 
+                background-color: #1e293b; border-radius: 12px; 
+                border: 1px solid #334155; 
             }}
-            QFrame:hover {{ background-color: #152238; }}
+            QFrame:hover {{ border: 1px solid {color}; background-color: #242f42; }}
         """)
 
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(8)
+        layout.setContentsMargins(20, 20, 20, 20)
 
         t_lbl = QLabel(title)
-        t_lbl.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 11px; letter-spacing: 1.2px; border: none;")
+        t_lbl.setStyleSheet(f"color: {color}; font-weight: 800; font-size: 11px; letter-spacing: 1.5px;")
 
         v_lbl = QLabel(value)
-        v_lbl.setStyleSheet("color: #f0f4f8; font-size: 34px; font-weight: 800; border: none;")
+        v_lbl.setStyleSheet("color: #f8fafc; font-size: 32px; font-weight: bold;")
 
         layout.addWidget(t_lbl)
         layout.addWidget(v_lbl)
@@ -4792,13 +4703,12 @@ class OverviewSubTab(QWidget):
 
     def _create_content_panel(self, title, widget):
         panel = QFrame()
-        panel.setStyleSheet("background-color: #0d1525; border-radius: 14px; border: none;")
+        panel.setStyleSheet("background-color: #0f172a; border-radius: 12px; border: 1px solid #1e293b;")
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(22, 18, 22, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(20, 20, 20, 20)
 
         t_lbl = QLabel(title)
-        t_lbl.setStyleSheet("color: #00bcd4; font-weight: 700; font-size: 12px; letter-spacing: 1.2px; border: none; border-bottom: 1px solid rgba(0, 188, 212, 0.12); padding-bottom: 10px;")
+        t_lbl.setStyleSheet("color: #00c3ff; font-weight: bold; font-size: 12px; letter-spacing: 1px;")
 
         layout.addWidget(t_lbl)
         layout.addWidget(widget)
@@ -4816,7 +4726,7 @@ class OverviewSubTab(QWidget):
             self.data_connected = True
             self.connection_indicator.set_status("connected")
             self.connection_label.setText("🟢 ANALYSIS ACTIVE")
-            self.connection_label.setStyleSheet("color: #10b981; font-weight: 700; font-size: 12px; letter-spacing: 1px;")
+            self.connection_label.setStyleSheet("color: #10b981; font-weight: 800; font-size: 12px;")
 
         self.metric_labels["total_flows"]["value"].setText(f"{total:,}")
         self.metric_labels["analysis_rate"]["value"].setText(f"{avg_rate:,.1f}/s")
@@ -5314,27 +5224,26 @@ class DetectionRulesSubTab(QWidget):
 
     def _setup_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(15, 15, 15, 15)
-        main_layout.setSpacing(14)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(10)
         splitter = QSplitter(Qt.Horizontal)
         left_panel = QWidget()
         left_layout = QVBoxLayout(left_panel)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(12)
+        left_layout.setSpacing(10)
         controls_layout = QHBoxLayout()
-        controls_layout.setSpacing(10)
         self.new_rule_btn = QPushButton("➕ New Rule")
-        self.new_rule_btn.setStyleSheet("QPushButton { background-color: rgba(16, 185, 129, 0.12); color: #34d399; border-radius: 10px; padding: 7px 18px; font-weight: 700; border: none; font-size: 12px; } QPushButton:hover { background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; }")
+        self.new_rule_btn.setStyleSheet("QPushButton { background-color: #10b981; color: white; border-radius: 4px; padding: 5px 15px; font-weight: bold; }")
         self.new_rule_btn.clicked.connect(self.new_rule)
         self.delete_rule_btn = QPushButton("🗑 Delete Selected")
-        self.delete_rule_btn.setStyleSheet("QPushButton { background-color: rgba(239, 68, 68, 0.12); color: #f87171; border-radius: 10px; padding: 7px 18px; font-weight: 700; border: none; font-size: 12px; } QPushButton:hover { background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; }")
+        self.delete_rule_btn.setStyleSheet("QPushButton { background-color: #ef4444; color: white; border-radius: 4px; padding: 5px 15px; font-weight: bold; }")
         self.delete_rule_btn.clicked.connect(self.delete_selected_rule)
         controls_layout.addWidget(self.new_rule_btn)
         controls_layout.addWidget(self.delete_rule_btn)
         controls_layout.addStretch()
         left_layout.addLayout(controls_layout)
-        rules_container = QGroupBox("️️ Active Detection Rules")
-        rules_container.setStyleSheet("QGroupBox { font-weight: 700; color: #00bcd4; border: none; border-radius: 14px; background-color: #111d30; padding: 14px; margin-top: 10px; } QGroupBox::title { subcontrol-origin: margin; padding: 4px 14px; color: #4dd0e1; background-color: #0d1525; border: none; border-radius: 8px; }")
+        rules_container = QGroupBox("🛡️ Active Detection Rules")
+        rules_container.setStyleSheet("QGroupBox { font-weight: bold; color: #00c3ff; border: 1px solid #333; border-radius: 6px; margin-top: 6px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }")
         rules_layout = QVBoxLayout(rules_container)
         self.rules_table = QTableWidget(0, 4)
         self.rules_table.setHorizontalHeaderLabels(["Enabled", "Name", "Type", "Last Modified"])
@@ -5343,7 +5252,7 @@ class DetectionRulesSubTab(QWidget):
         self.rules_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.rules_table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.rules_table.itemSelectionChanged.connect(self.load_selected_rule)
-        self.rules_table.setStyleSheet("QTableWidget { background-color: #0d1525; color: #d0d8e8; border: none; border-radius: 10px; } QHeaderView::section { background-color: #0a1020; color: #4dd0e1; font-weight: 700; border: none; padding: 8px; font-size: 11px; }")
+        self.rules_table.setStyleSheet("QTableWidget { background-color: #1e293b; color: #e2e8f0; border: 1px solid #334155; } QHeaderView::section { background-color: #0f172a; color: #00c3ff; font-weight: bold; }")
         header = self.rules_table.horizontalHeader()
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         self.rules_table.setColumnWidth(0, 70)
@@ -5353,33 +5262,27 @@ class DetectionRulesSubTab(QWidget):
         right_layout = QVBoxLayout(right_panel)
         right_layout.setContentsMargins(0, 0, 0, 0)
         editor_container = QGroupBox("📝 Rule Editor")
-        editor_container.setStyleSheet("QGroupBox { font-weight: 700; color: #00bcd4; border: none; border-radius: 14px; background-color: #111d30; padding: 14px; margin-top: 10px; } QGroupBox::title { subcontrol-origin: margin; padding: 4px 14px; color: #4dd0e1; background-color: #0d1525; border: none; border-radius: 8px; }")
+        editor_container.setStyleSheet("QGroupBox { font-weight: bold; color: #00c3ff; border: 1px solid #333; border-radius: 6px; }")
         editor_layout = QVBoxLayout(editor_container)
         form_layout = QFormLayout()
-        form_layout.setSpacing(12)
         self.rule_name = QLineEdit()
-        self.rule_name.setStyleSheet("QLineEdit { background-color: #0d1525; border: none; border-radius: 8px; padding: 8px 12px; color: #d0d8e8; }")
         self.rule_type = QComboBox()
         self.rule_type.addItems(["Anomaly", "Signature", "Threshold", "Behavior"])
-        self.rule_type.setStyleSheet("QComboBox { background-color: #0d1525; border: none; border-radius: 8px; padding: 8px 12px; color: #d0d8e8; } QComboBox::drop-down { border: none; }")
         self.rule_description = QTextEdit()
         self.rule_description.setFixedHeight(80)
-        self.rule_description.setStyleSheet("QTextEdit { background-color: #0d1525; border: none; border-radius: 8px; padding: 8px; color: #d0d8e8; }")
         self.rule_condition = QTextEdit()
         self.rule_condition.setFont(QFont("Consolas", 10))
-        self.rule_condition.setStyleSheet("QTextEdit { background-color: #0d1525; border: none; border-radius: 8px; padding: 8px; color: #d0d8e8; }")
         form_layout.addRow("Rule Name:", self.rule_name)
         form_layout.addRow("Rule Type:", self.rule_type)
         form_layout.addRow("Description:", self.rule_description)
         form_layout.addRow("Condition:", self.rule_condition)
         editor_layout.addLayout(form_layout)
         btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(12)
         self.save_btn = QPushButton("💾 Save Rule")
         self.test_btn = QPushButton("🧪 Test Rule")
         self.apply_btn = QPushButton("✅ Apply Changes")
         for btn in [self.save_btn, self.test_btn, self.apply_btn]:
-            btn.setStyleSheet("QPushButton { background-color: rgba(0, 188, 212, 0.08); color: #4dd0e1; border-radius: 10px; padding: 10px; font-weight: 700; border: none; font-size: 12px; } QPushButton:hover { background-color: rgba(0, 188, 212, 0.18); color: #80deea; }")
+            btn.setStyleSheet("QPushButton { background-color: #334155; color: white; border-radius: 4px; padding: 8px; font-weight: bold; }")
         self.save_btn.clicked.connect(self.save_rule)
         self.test_btn.clicked.connect(self.test_rule)
         self.apply_btn.clicked.connect(self.apply_changes)
@@ -5452,35 +5355,31 @@ class TrainingModelsSubTab(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(20)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(15)
 
         header = QLabel("📈 Machine Learning Model Training")
-        header.setStyleSheet("font-size: 16px; font-weight: 700; color: #00bcd4; letter-spacing: 0.5px; border: none;")
+        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #00c3ff;")
         layout.addWidget(header)
 
         status_container = QGroupBox("📊 Training Status")
         status_container.setStyleSheet(
-            "QGroupBox { font-weight: 700; color: #00bcd4; border: none; border-radius: 14px; background-color: #111d30; padding: 18px; margin-top: 14px; }"
-            "QGroupBox::title { subcontrol-origin: margin; padding: 4px 14px; color: #4dd0e1; background-color: #0d1525; border: none; border-radius: 8px; }")
+            "QGroupBox { font-weight: bold; color: #00c3ff; border: 1px solid #333; border-radius: 6px; }")
         status_layout = QVBoxLayout(status_container)
         self.status_label = QLabel("Ready to start training...")
-        self.status_label.setStyleSheet("color: #94a3b8; padding: 10px; font-size: 13px; border: none;")
+        self.status_label.setStyleSheet("color: #e2e8f0; padding: 10px;")
         status_layout.addWidget(self.status_label)
         layout.addWidget(status_container)
 
         ctrl_layout = QHBoxLayout()
-        ctrl_layout.setSpacing(14)
         self.train_btn = QPushButton("🚀 Start Training")
         self.train_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(16, 185, 129, 0.12); color: #34d399; padding: 10px 24px; font-weight: 700; border-radius: 10px; border: none; font-size: 13px; }"
-            "QPushButton:hover { background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; }")
+            "QPushButton { background-color: #10b981; color: white; padding: 10px 20px; font-weight: bold; border-radius: 4px; }")
         self.train_btn.clicked.connect(self.start_training)
 
         self.stop_btn = QPushButton("⏹ Stop Training")
         self.stop_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(239, 68, 68, 0.12); color: #f87171; padding: 10px 24px; font-weight: 700; border-radius: 10px; border: none; font-size: 13px; }"
-            "QPushButton:hover { background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; }")
+            "QPushButton { background-color: #ef4444; color: white; padding: 10px 20px; font-weight: bold; border-radius: 4px; }")
         self.stop_btn.setEnabled(False)
 
         ctrl_layout.addWidget(self.train_btn)
@@ -5489,23 +5388,18 @@ class TrainingModelsSubTab(QWidget):
         layout.addLayout(ctrl_layout)
 
         metrics_grid = QGridLayout()
-        metrics_grid.setSpacing(18)
-        metrics_grid.setContentsMargins(4, 4, 4, 4)
         metrics = [("Accuracy", "#10b981"), ("Precision", "#3b82f6"), ("Recall", "#f59f00"), ("F1-Score", "#8b5cf6")]
 
         for i, (name, color) in enumerate(metrics):
             card = QFrame()
-            card.setStyleSheet(f"QFrame {{ background: #111d30; border-radius: 14px; border: none; }} QFrame:hover {{ background: #152238; }}")
-            card.setMinimumHeight(80)
+            card.setStyleSheet("QFrame { background: #1e293b; border-radius: 8px; border: 1px solid #334155; }")
             vbox = QVBoxLayout(card)
-            vbox.setContentsMargins(18, 14, 18, 14)
-            vbox.setSpacing(6)
 
             name_lbl = QLabel(name)
-            name_lbl.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 12px; letter-spacing: 0.5px; border: none;")
+            name_lbl.setStyleSheet(f"color: {color}; font-weight: bold;")
 
             val_lbl = QLabel("0.0%")
-            val_lbl.setStyleSheet(f"color: {color}; font-size: 20px; font-weight: 800; border: none;")
+            val_lbl.setStyleSheet(f"color: {color}; font-size: 18px; font-weight: bold;")
 
             vbox.addWidget(name_lbl)
             vbox.addWidget(val_lbl)
@@ -5540,36 +5434,34 @@ class SandboxAnalysisSubTab(QWidget):
 
     def _setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(20)
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(15)
 
         header = QLabel("🔍 Malware Sandbox Analysis")
-        header.setStyleSheet("font-size: 16px; font-weight: 700; color: #00bcd4; letter-spacing: 0.5px; border: none;")
+        header.setStyleSheet("font-size: 16px; font-weight: bold; color: #00c3ff;")
         layout.addWidget(header)
 
         upload_container = QGroupBox("📤 Submit for Analysis")
         upload_container.setStyleSheet(
-            "QGroupBox { font-weight: 700; color: #00bcd4; border: none; border-radius: 14px; background-color: #111d30; padding: 18px; margin-top: 14px; }"
-            "QGroupBox::title { subcontrol-origin: margin; padding: 4px 14px; color: #4dd0e1; background-color: #0d1525; border: none; border-radius: 8px; }")
+            "QGroupBox { font-weight: bold; color: #00c3ff; border: 1px solid #333; border-radius: 6px; }")
         upload_layout = QVBoxLayout(upload_container)
 
         self.drop_area = QFrame()
         self.drop_area.setStyleSheet(
-            "QFrame { border: 2px dashed rgba(100, 116, 139, 0.3); border-radius: 14px; background-color: #0d1525; min-height: 120px; }")
+            "QFrame { border: 2px dashed #4a5568; border-radius: 8px; background-color: #1e293b; min-height: 120px; }")
 
         drop_layout = QVBoxLayout(self.drop_area)
         drop_layout.setAlignment(Qt.AlignCenter)
 
         icon_lbl = QLabel("📁")
-        icon_lbl.setStyleSheet("font-size: 36px; border: none;")
+        icon_lbl.setStyleSheet("font-size: 36px;")
 
         self.status_msg = QLabel("Drag & drop suspicious files here or browse")
-        self.status_msg.setStyleSheet("color: #64748b; border: none; font-size: 13px;")
+        self.status_msg.setStyleSheet("color: #94a3b8;")
 
         browse_btn = QPushButton("🔍 Browse Files")
         browse_btn.setStyleSheet(
-            "QPushButton { background-color: rgba(63, 81, 181, 0.12); color: #7986cb; border-radius: 10px; padding: 10px 20px; font-weight: 700; border: none; font-size: 12px; }"
-            "QPushButton:hover { background-color: rgba(63, 81, 181, 0.22); color: #9fa8da; }")
+            "QPushButton { background-color: #3f51b5; color: white; border-radius: 4px; padding: 8px 16px; font-weight: bold; }")
         browse_btn.clicked.connect(self.browse_files)
 
         drop_layout.addWidget(icon_lbl)
@@ -5578,19 +5470,16 @@ class SandboxAnalysisSubTab(QWidget):
         upload_layout.addWidget(self.drop_area)
 
         opt_layout = QHBoxLayout()
-        opt_layout.setSpacing(12)
         self.analysis_type = QComboBox()
         self.analysis_type.addItems(["Quick Scan", "Deep Analysis", "Forensic"])
-        self.analysis_type.setStyleSheet("QComboBox { background: #0d1525; color: #d0d8e8; padding: 8px 12px; border: none; border-radius: 8px; } QComboBox::drop-down { border: none; }")
+        self.analysis_type.setStyleSheet("QComboBox { background: #2d3748; color: white; padding: 5px; }")
 
         self.net_check = QCheckBox("Network Analysis")
         self.file_check = QCheckBox("FS Analysis")
         self.net_check.setChecked(True)
         self.file_check.setChecked(True)
 
-        mode_lbl = QtWidgets.QLabel("Mode:")
-        mode_lbl.setStyleSheet("color: #7890a8; font-weight: 600; border: none;")
-        opt_layout.addWidget(mode_lbl)
+        opt_layout.addWidget(QLabel("Mode:"))
         opt_layout.addWidget(self.analysis_type, 1)
         opt_layout.addWidget(self.net_check)
         opt_layout.addWidget(self.file_check)
@@ -5599,24 +5488,22 @@ class SandboxAnalysisSubTab(QWidget):
 
         results_container = QGroupBox("🧪 Analysis Results")
         results_container.setStyleSheet(
-            "QGroupBox { font-weight: 700; color: #00bcd4; border: none; border-radius: 14px; background-color: #111d30; padding: 18px; margin-top: 14px; }"
-            "QGroupBox::title { subcontrol-origin: margin; padding: 4px 14px; color: #4dd0e1; background-color: #0d1525; border: none; border-radius: 8px; }")
+            "QGroupBox { font-weight: bold; color: #00c3ff; border: 1px solid #333; border-radius: 6px; }")
         results_layout = QVBoxLayout(results_container)
 
         self.results_text = QTextEdit()
         self.results_text.setReadOnly(True)
         self.results_text.setPlaceholderText("Results will appear here...")
         self.results_text.setStyleSheet(
-            "QTextEdit { background-color: #0d1525; color: #94a3b8; border: none; border-radius: 10px; padding: 12px; font-family: 'Consolas'; font-size: 12px; }")
+            "QTextEdit { background-color: #0f172a; color: #94a3b8; border: 1px solid #334155; padding: 10px; font-family: 'Consolas'; }")
         results_layout.addWidget(self.results_text)
 
         ctrl_layout = QHBoxLayout()
-        ctrl_layout.setSpacing(10)
         self.report_btn = QPushButton("📄 Report")
         self.export_btn = QPushButton("💾 Export")
         for b in [self.report_btn, self.export_btn]:
             b.setEnabled(False)
-            b.setStyleSheet("QPushButton { background: rgba(0, 188, 212, 0.08); color: #4dd0e1; padding: 8px 16px; border-radius: 10px; border: none; font-weight: 700; font-size: 12px; } QPushButton:hover { background: rgba(0, 188, 212, 0.18); }")
+            b.setStyleSheet("QPushButton { background: #334155; color: white; padding: 6px 12px; border-radius: 4px; }")
 
         ctrl_layout.addWidget(self.report_btn)
         ctrl_layout.addWidget(self.export_btn)
@@ -5706,11 +5593,11 @@ class AITab(QWidget):
         self.models_tab = TrainingModelsSubTab(self.thread_manager)
         self.sandbox_tab = SandboxAnalysisSubTab(self.thread_manager)
 
-        self.sub_tabs.addTab(self.overview_tab, "Overview")
-        self.sub_tabs.addTab(self.alerts_tab, "Live Alerts")
-        self.sub_tabs.addTab(self.rules_tab, "Detection Rules")
-        self.sub_tabs.addTab(self.models_tab, "ML Training")
-        self.sub_tabs.addTab(self.sandbox_tab, "Sandbox")
+        self.sub_tabs.addTab(self.overview_tab, "📊 Overview")
+        self.sub_tabs.addTab(self.alerts_tab, "🚨 Live Alerts")
+        self.sub_tabs.addTab(self.rules_tab, "🛡️ Detection Rules")
+        self.sub_tabs.addTab(self.models_tab, "📈 ML Training")
+        self.sub_tabs.addTab(self.sandbox_tab, "🔍 Sandbox")
 
         main_layout.addWidget(self.sub_tabs)
 
@@ -6437,11 +6324,10 @@ class SuspiciousSubTab(QWidget):
         header.setSectionResizeMode(4, QHeaderView.ResizeToContents)  # Packets
         header.setSectionResizeMode(5, QHeaderView.ResizeToContents)  # Risk Level
 
-        # Table Properties and Styling
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)  # تفعيل تحديد صفوف متعددة
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
         self.table.setFont(QFont("Segoe UI", 9))
@@ -6477,9 +6363,6 @@ class SuspiciousSubTab(QWidget):
         layout.addWidget(self.table)
         self.refresh_data()
 
-    # ---------------------------------------------------------
-    # DATA REFRESH & HANDLERS
-    # ---------------------------------------------------------
 
     def _setup_auto_refresh(self):
         self.timer = QTimer(self)
@@ -7010,174 +6893,76 @@ class DevicesTab(QWidget):
 
         return widget
 
-    # ------------------ Main Logic ------------------
     def load_devices(self):
         try:
             self.progress_bar.setVisible(True)
             self.progress_bar.setRange(0, 0)
             self.loading_icon.setVisible(True)
-            self.loading_gif.start()
-            self.status_bar.setText("🔄 Loading devices...")
+            if hasattr(self, 'loading_gif') and self.loading_gif.isValid():
+                self.loading_gif.start()
+            self.status_bar.setText("Loading devices...")
 
             self.backend.fetch_active_agents()
         except Exception as e:
-
             self.loading_icon.setVisible(False)
-            self.loading_gif.stop()
-            self.status_bar.setText("❌ Failed to load devices")
+            if hasattr(self, 'loading_gif') and self.loading_gif.isValid():
+                self.loading_gif.stop()
+            self.status_bar.setText("Failed to load devices")
             QMessageBox.warning(self, "Error", str(e))
 
     def update_devices_table(self, devices):
-        """تحديث شبكة الأجهزة في الواجهة"""
         self.devices = devices
-        filtered = self.filter_devices(devices)
+        self.refresh_table()
 
-        # 🧹 تنظيف الشبكة القديمة
-        while self.devices_grid.count():
-            item = self.devices_grid.takeAt(0)
-            widget = item.widget()
-            if widget:
-                widget.deleteLater()
-
-        if not filtered:
-            # 🚫 مفيش أجهزة → اعرض رسالة + أيقونة تحميل
-            empty_widget = QWidget()
-            layout = QHBoxLayout(empty_widget)
-            layout.setAlignment(Qt.AlignCenter)
-            layout.setContentsMargins(0, 0, 0, 0)
-
-            icon_lbl = QLabel()
-            icon_lbl.setFixedSize(120, 120)
-            icon_lbl.setScaledContents(True)
-
-            gif_path = "icons/loading.gif"
-            if os.path.exists(gif_path):
-                loading_gif = QMovie(gif_path)
-                loading_gif.setScaledSize(QSize(120, 120))
-                icon_lbl.setMovie(loading_gif)
-                loading_gif.start()
-            else:
-                icon_lbl.setText("🔄")
-
-            msg_lbl = QLabel("Searching for devices...")
-            msg_lbl.setStyleSheet("color: gray; font-size: 14px;")
-
-            layout.addWidget(icon_lbl)
-            layout.addWidget(msg_lbl)
-
-            self.devices_grid.addWidget(empty_widget, 0, 0, 1, 5, Qt.AlignCenter)
-
-        else:
-            # ✅ عرض الأجهزة في شكل شبكة (5 أعمدة)
-            row, col = 0, 0
-            for device in filtered:
-                widget = self.create_device_widget(device)
-                self.devices_grid.addWidget(widget, row, col)
-
-                col += 1
-                if col >= 5:
-                    col = 0
-                    row += 1
-
-        # ✅ تحديث العناوين
-        self.connected_label.setText(f"Connected Devices: {len(filtered)}")
-        self.status_bar.setText(f"✅ Devices updated ({len(filtered)})")
-
-        # ✅ إخفاء أيقونة التحميل العامة إن وجدت
-        if hasattr(self, "loading_icon"):
-            self.loading_icon.setVisible(False)
-        if hasattr(self, "loading_gif"):
-            self.loading_gif.stop()
-
-    # ------------------ Filtering ------------------
     def apply_filter(self, status):
         self.filtered_status = status
-        self.update_devices_table(self.devices)
+        self.refresh_table()
 
     def filter_devices(self, devices):
         if self.filtered_status == "All":
             return devices
-        return [d for d in devices if d.get("status") == self.filtered_status]
+        return [d for d in devices if self._normalize_status(d.get("status")) == self.filtered_status.lower()]
+
+    def _normalize_status(self, status):
+        mapping = {"متصل": "online", "غير متصل": "offline", "نشط": "inactive"}
+        if not status:
+            return "offline"
+        return mapping.get(str(status), str(status)).lower()
 
     def refresh_table(self):
-        """تحديث عرض الأجهزة في الشبكة بشكل احترافي"""
+        if not hasattr(self, "devices"):
+            return
 
-        # 🌀 دمج الأجهزة من المصدرين
-        combined_list = self.devices + self.agents
-
-        # 🔎 دالة لتوحيد الحالات
-        def normalize_status(status):
-            mapping = {"متصل": "online", "غير متصل": "offline", "نشط": "inactive"}
-            return mapping.get(status, status).lower()
-
-        # ✨ فلترة حسب الحالة المختارة
         filtered_list = [
-            item for item in combined_list
+            item for item in self.devices
             if self.filtered_status == "All"
-               or normalize_status(item.get("status", "unknown")) == self.filtered_status.lower()
+               or self._normalize_status(item.get("status", "unknown")) == self.filtered_status.lower()
         ]
 
-        # 🔢 تحديث عداد الأجهزة المتصلة
         connected_count = sum(
-            1 for item in combined_list if normalize_status(item.get("status", "")) == "online"
+            1 for item in self.devices if self._normalize_status(item.get("status", "")) == "online"
         )
         self.connected_label.setText(f"Connected Devices: {connected_count}")
 
-        # 📜 إنشاء Scroll + Grid في أول مرة فقط
-        if not hasattr(self, "devices_scroll"):
-            self.devices_scroll = QScrollArea()
-            self.devices_scroll.setWidgetResizable(True)
-
-            self.devices_container = QWidget()
-            self.devices_grid = QGridLayout(self.devices_container)
-            self.devices_grid.setSpacing(20)
-
-            self.devices_scroll.setWidget(self.devices_container)
-            self.layout().insertWidget(2, self.devices_scroll)
-
-            # 🗂️ خريطة تربط كل جهاز بالـ widget الخاص به
+        if not hasattr(self, "device_widgets"):
             self.device_widgets = {}
 
-        # 🧹 تعيين الأجهزة الحالية
         existing_ids = set(self.device_widgets.keys())
-        new_ids = set(str(item.get("id")) for item in filtered_list)
+        new_ids = set(str(item.get("id", item.get("mac", "unknown"))) for item in filtered_list)
 
-        # 🔄 تحديث أو إضافة الأجهزة
         for idx, item in enumerate(filtered_list):
-            device_id = str(item.get("id"))
+            device_id = str(item.get("id", item.get("mac", "unknown")))
 
             if device_id in self.device_widgets:
-                # ✅ تحديث البيانات بدون إعادة بناء الكارت
                 frame, name_label, ip_label, status_label, icon_label = self.device_widgets[device_id]
 
-                name_label.setText(item.get("name", f"Device {device_id}"))
+                name_label.setText(item.get("name", item.get("hostname", f"Device {device_id}")))
                 ip_label.setText(item.get("ip", "Unknown IP"))
 
-                # 🎨 تحديث الحالة + الأيقونة
-                state = normalize_status(item.get("status", "unknown"))
-                if state == "online":
-                    status_label.setText("● Online")
-                    status_label.setStyleSheet("color: lightgreen; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/pc_online.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                elif state == "offline":
-                    status_label.setText("● Offline")
-                    status_label.setStyleSheet("color: red; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/pc_offline.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                elif state == "inactive":
-                    status_label.setText("● Inactive")
-                    status_label.setStyleSheet("color: orange; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/pc_inactive.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                else:
-                    status_label.setText("● Unknown")
-                    status_label.setStyleSheet("color: gray; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/device.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                state = self._normalize_status(item.get("status", "unknown"))
+                self._apply_device_style(state, status_label, icon_label)
 
             else:
-                # 🆕 جهاز جديد → بناء كارت
                 device_frame = QFrame()
                 device_frame.setFixedSize(150, 190)
                 device_frame.setStyleSheet("""
@@ -7199,66 +6984,67 @@ class DevicesTab(QWidget):
                 vbox = QVBoxLayout(device_frame)
                 vbox.setAlignment(Qt.AlignCenter)
 
-                # أيقونة الجهاز
                 icon_label = QLabel()
                 icon_label.setAlignment(Qt.AlignCenter)
                 vbox.addWidget(icon_label)
 
-                # اسم الجهاز
-                name_label = QLabel(item.get("name", f"Device {device_id}"))
+                name_label = QLabel(item.get("name", item.get("hostname", f"Device {device_id}")))
                 name_label.setAlignment(Qt.AlignCenter)
                 name_label.setStyleSheet("font-weight: bold; font-size: 13px;")
                 vbox.addWidget(name_label)
 
-                # عنوان IP
                 ip_label = QLabel(item.get("ip", "Unknown IP"))
                 ip_label.setAlignment(Qt.AlignCenter)
                 ip_label.setStyleSheet("color: #bdc3c7; font-size: 11px;")
                 vbox.addWidget(ip_label)
 
-                # حالة الجهاز
                 status_label = QLabel()
                 status_label.setAlignment(Qt.AlignCenter)
                 vbox.addWidget(status_label)
 
-                # 🎨 تعيين الحالة + الأيقونة
-                state = normalize_status(item.get("status", "unknown"))
-                if state == "online":
-                    status_label.setText("● Online")
-                    status_label.setStyleSheet("color: lightgreen; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/pc_online.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                elif state == "offline":
-                    status_label.setText("● Offline")
-                    status_label.setStyleSheet("color: red; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/pc_offline.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                elif state == "inactive":
-                    status_label.setText("● Inactive")
-                    status_label.setStyleSheet("color: orange; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/pc_inactive.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-                else:
-                    status_label.setText("● Unknown")
-                    status_label.setStyleSheet("color: gray; font-size: 11px;")
-                    icon_label.setPixmap(
-                        QPixmap("icons/device.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+                state = self._normalize_status(item.get("status", "unknown"))
+                self._apply_device_style(state, status_label, icon_label)
 
-                # ➕ إضافة للشبكة
-                row, col = divmod(idx, 3)
+                row, col = divmod(idx, 5)
                 self.devices_grid.addWidget(device_frame, row, col)
 
-                # 🗂️ حفظ المرجع
                 self.device_widgets[device_id] = (device_frame, name_label, ip_label, status_label, icon_label)
 
-        # 🗑️ إزالة الأجهزة اللي مش موجودة
         for removed_id in existing_ids - new_ids:
-            frame, *_ = self.device_widgets[removed_id]
-            frame.deleteLater()
-            del self.device_widgets[removed_id]
+            if removed_id in self.device_widgets:
+                frame, *_ = self.device_widgets.pop(removed_id)
+                frame.deleteLater()
 
-        # 📌 تحديث حالة الـ status bar
-        self.status_bar.setText(f"📋 Showing {len(filtered_list)} devices (filtered)")
+        self.status_bar.setText(f"Showing {len(filtered_list)} devices (filtered)")
+
+        if hasattr(self, "loading_icon"):
+            self.loading_icon.setVisible(False)
+        if hasattr(self, "progress_bar"):
+            self.progress_bar.setVisible(False)
+        if hasattr(self, "loading_gif") and self.loading_gif.isValid():
+            self.loading_gif.stop()
+
+    def _apply_device_style(self, state, status_label, icon_label):
+        if state == "online":
+            status_label.setText("Online")
+            status_label.setStyleSheet("color: lightgreen; font-size: 11px;")
+            icon_label.setPixmap(
+                QPixmap("icons/pc_online.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        elif state == "offline":
+            status_label.setText("Offline")
+            status_label.setStyleSheet("color: red; font-size: 11px;")
+            icon_label.setPixmap(
+                QPixmap("icons/pc_offline.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        elif state == "inactive":
+            status_label.setText("Inactive")
+            status_label.setStyleSheet("color: orange; font-size: 11px;")
+            icon_label.setPixmap(
+                QPixmap("icons/pc_inactive.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        else:
+            status_label.setText("Unknown")
+            status_label.setStyleSheet("color: gray; font-size: 11px;")
+            icon_label.setPixmap(
+                QPixmap("icons/device.png").scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
     def restart_agent(self, agent_id):
         try:
@@ -8069,20 +7855,20 @@ class AgentStatusSubTab(QWidget):
         self.agent_filter.currentIndexChanged.connect(self.filter_agents)
         self.agent_filter.setStyleSheet("""
             QComboBox {
-                padding: 6px 12px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                padding: 6px 10px;
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
+                background-color: #161b22;
+                color: #c9d1d9;
                 font-size: 13px;
-                font-weight: bold;
             }
             QComboBox::drop-down {
                 border: none;
             }
             QComboBox QAbstractItemView {
-                background-color: #1a263d;
-                color: #00e5ff;
+                background-color: #161b22;
+                selection-background-color: #00e5ff;
+                selection-color: black;
             }
         """)
 
@@ -8094,16 +7880,15 @@ class AgentStatusSubTab(QWidget):
         self.refresh_btn.setIconSize(QSize(16, 16))
         self.refresh_btn.setStyleSheet("""
             QPushButton {
-                padding: 6px 16px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                padding: 6px 12px;
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
+                background-color: #161b22;
+                color: #c9d1d9;
                 font-weight: bold;
-                font-size: 13px;
             }
             QPushButton:hover {
-                background-color: #1a263d;
+                background-color: #21262d;
                 border-color: #00e5ff;
             }
         """)
@@ -8111,18 +7896,19 @@ class AgentStatusSubTab(QWidget):
         toolbar.addWidget(self.refresh_btn)
 
         self.export_btn = QPushButton("Export CSV")
+        self.export_btn.setIcon(QIcon("icons/export.png"))
+        self.export_btn.setIconSize(QSize(16, 16))
         self.export_btn.setStyleSheet("""
             QPushButton {
-                padding: 6px 16px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                padding: 6px 12px;
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
+                background-color: #161b22;
+                color: #c9d1d9;
                 font-weight: bold;
-                font-size: 13px;
             }
             QPushButton:hover {
-                background-color: #1a263d;
+                background-color: #21262d;
                 border-color: #00e5ff;
             }
         """)
@@ -8155,32 +7941,31 @@ class AgentStatusSubTab(QWidget):
 
         self.table.setStyleSheet("""
             QTableWidget {
-                background: #0b111e;
-                color: #aeb9cc;
-                gridline-color: #1c273a;
+                background: #0d1117;
+                color: #c9d1d9;
+                gridline-color: #30363d;
                 border-radius: 8px;
-                border: 1px solid #1c273a;
                 padding: 5px;
             }
             QHeaderView::section {
-                background-color: #111d30;
-                color: #00e5ff;
-                padding: 10px;
+                background-color: #161b22;
+                color: #58a6ff;
+                padding: 8px;
                 border: none;
                 font-weight: bold;
                 font-size: 13px;
                 border-radius: 6px;
             }
             QTableWidget::item {
-                padding: 10px;
-                border-bottom: 1px solid #1c273a;
+                padding: 8px;
+                border-bottom: 1px solid #30363d;
             }
             QTableWidget::item:selected {
-                background-color: rgba(0, 229, 255, 0.1);
-                color: #00e5ff;
+                background-color: rgba(88, 166, 255, 0.2);
+                color: #ffffff;
             }
             QTableWidget::item:hover {
-                background-color: #1a263d;
+                background-color: #21262d;
             }
         """)
 
@@ -8189,10 +7974,10 @@ class AgentStatusSubTab(QWidget):
         chart_container = QFrame()
         chart_container.setStyleSheet("""
             QFrame {
-                background-color: #0b111e;
-                border-radius: 12px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
-                padding: 15px;
+                background-color: #161b22;
+                border-radius: 8px;
+                border: 1px solid #30363d;
+                padding: 10px;
             }
         """)
 
@@ -8203,9 +7988,9 @@ class AgentStatusSubTab(QWidget):
         chart_title = QLabel("Heartbeat Activity (Last 24 Hours)")
         chart_title.setStyleSheet("""
             QLabel {
-                color: #00e5ff;
+                color: #58a6ff;
                 font-weight: bold;
-                font-size: 15px;
+                font-size: 14px;
                 padding: 5px;
             }
         """)
@@ -8299,8 +8084,8 @@ class AgentStatusSubTab(QWidget):
 
         self.setStyleSheet("""
             QWidget {
-                background-color: transparent;
-                color: #aeb9cc;
+                background-color: #0d1117;
+                color: #c9d1d9;
                 font-family: 'Segoe UI', 'Roboto', sans-serif;
             }
         """)
@@ -9012,15 +8797,15 @@ class PoliciesSubTab(QWidget):
         self.device_search.setStyleSheet("""
             QLineEdit {
                 padding: 8px 12px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
+                background-color: #161b22;
+                color: #c9d1d9;
                 font-size: 13px;
             }
             QLineEdit:focus {
                 border: 1px solid #00e5ff;
-                background-color: #1a263d;
+                background-color: #21262d;
             }
         """)
         self.device_search.textChanged.connect(self.filter_devices)
@@ -9090,20 +8875,20 @@ class PoliciesSubTab(QWidget):
         """نمط القوائم المنسدلة"""
         return """
             QComboBox {
-                padding: 6px 12px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                padding: 6px 10px;
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
+                background-color: #161b22;
+                color: #c9d1d9;
                 font-size: 13px;
-                font-weight: bold;
             }
             QComboBox::drop-down {
                 border: none;
             }
             QComboBox QAbstractItemView {
-                background-color: #1a263d;
-                color: #00e5ff;
+                background-color: #161b22;
+                selection-background-color: #00e5ff;
+                selection-color: black;
             }
         """
 
@@ -9111,16 +8896,15 @@ class PoliciesSubTab(QWidget):
         """نمط الأزرار"""
         return """
             QPushButton {
-                padding: 6px 16px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                padding: 6px 12px;
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
+                background-color: #161b22;
+                color: #c9d1d9;
                 font-weight: bold;
-                font-size: 13px;
             }
             QPushButton:hover {
-                background-color: #1a263d;
+                background-color: #21262d;
                 border-color: #00e5ff;
             }
         """
@@ -9129,9 +8913,9 @@ class PoliciesSubTab(QWidget):
         """نمط محرر النص"""
         return """
             QTextEdit {
-                background: #0b111e;
-                color: #aeb9cc;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                background: #0d1117;
+                color: #c9d1d9;
+                border: 1px solid #30363d;
                 border-radius: 8px;
                 padding: 8px;
             }
@@ -9141,27 +8925,27 @@ class PoliciesSubTab(QWidget):
         """نمط شجرة الأجهزة"""
         return """
             QTreeWidget {
-                background: #0b111e;
-                color: #aeb9cc;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                background: #0d1117;
+                color: #c9d1d9;
+                border: 1px solid #30363d;
                 border-radius: 8px;
                 padding: 5px;
             }
             QTreeWidget::item {
-                padding: 8px;
-                border-bottom: 1px solid #1c273a;
+                padding: 6px;
+                border-bottom: 1px solid #30363d;
             }
             QTreeWidget::item:selected {
-                background-color: rgba(0, 229, 255, 0.1);
-                color: #00e5ff;
+                background-color: rgba(88, 166, 255, 0.2);
+                color: #ffffff;
             }
             QTreeWidget::item:hover {
-                background-color: #1a263d;
+                background-color: #21262d;
             }
             QHeaderView::section {
-                background-color: #111d30;
-                color: #00e5ff;
-                padding: 10px;
+                background-color: #161b22;
+                color: #58a6ff;
+                padding: 8px;
                 border: none;
                 font-weight: bold;
                 font-size: 13px;
@@ -9173,17 +8957,16 @@ class PoliciesSubTab(QWidget):
         """نمط مجموعات البيانات"""
         return """
             QGroupBox {
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                border: 1px solid #30363d;
                 border-radius: 8px;
-                margin-top: 2ex;
+                margin-top: 1ex;
                 font-weight: bold;
-                color: #00e5ff;
             }
             QGroupBox::title {
                 subcontrol-origin: margin;
                 left: 10px;
                 padding: 0 5px;
-                color: #00e5ff;
+                color: #58a6ff;
             }
         """
 
@@ -9191,27 +8974,28 @@ class PoliciesSubTab(QWidget):
         """نمط قائمة العناصر"""
         return """
             QListWidget {
-                background: #0b111e;
-                color: #aeb9cc;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                background: #0d1117;
+                color: #c9d1d9;
+                border: 1px solid #30363d;
                 border-radius: 6px;
                 padding: 5px;
             }
             QListWidget::item {
-                padding: 5px;
-                border-bottom: 1px solid #1c273a;
+                padding: 6px;
+                border-bottom: 1px solid #30363d;
             }
-            QListWidget::item:hover {
-                background: #1a263d;
+            QListWidget::item:selected {
+                background-color: rgba(88, 166, 255, 0.2);
+                color: #ffffff;
             }
         """
 
     def _get_main_style(self):
-        """النمط الرئيسي للواجهة"""
+        """نمط الواجهة الرئيسية"""
         return """
             QWidget {
-                background-color: transparent;
-                color: #aeb9cc;
+                background-color: #0d1117;
+                color: #c9d1d9;
                 font-family: 'Segoe UI', 'Roboto', sans-serif;
             }
         """
@@ -9540,8 +9324,6 @@ class RemoteControlSubTab(QWidget):
     def __init__(self, data_fetcher):
         super().__init__()
         self.data_fetcher = data_fetcher
-        self.command_history = []
-        
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
@@ -9550,23 +9332,21 @@ class RemoteControlSubTab(QWidget):
         toolbar = QHBoxLayout()
         self.target_combo = QComboBox()
         self.target_combo.addItems(["All Devices", "Server-01", "Workstation-01", "Printer-01"])
-        self.target_combo.setStyleSheet(self._get_combo_style())
         toolbar.addWidget(QLabel("Target:"))
         toolbar.addWidget(self.target_combo, 1)
 
         self.command_type = QComboBox()
         self.command_type.addItems(["System Command", "Custom Command", "Script Execution", "Remote Shell"])
-        self.command_type.setStyleSheet(self._get_combo_style())
         toolbar.addWidget(QLabel("Command Type:"))
         toolbar.addWidget(self.command_type, 1)
 
         self.send_btn = QPushButton("Send Command")
-        self.send_btn.setStyleSheet(self._get_btn_style())
+        self.send_btn.setIcon(QIcon("icons/send.png"))
         self.send_btn.clicked.connect(self.send_command)
         toolbar.addWidget(self.send_btn)
 
         self.history_btn = QPushButton("Command History")
-        self.history_btn.setStyleSheet(self._get_btn_style())
+        self.history_btn.setIcon(QIcon("icons/history.png"))
         self.history_btn.clicked.connect(self.show_history)
         toolbar.addWidget(self.history_btn)
 
@@ -9574,7 +9354,6 @@ class RemoteControlSubTab(QWidget):
 
         # Command input with history
         command_group = QGroupBox("Command Input")
-        command_group.setStyleSheet(self._get_groupbox_style())
         command_layout = QVBoxLayout(command_group)
 
         self.command_input = QComboBox()
@@ -9587,7 +9366,6 @@ class RemoteControlSubTab(QWidget):
             "ping 8.8.8.8",
             "whoami"
         ])
-        self.command_input.setStyleSheet(self._get_combo_style())
         self.command_input.setCurrentIndex(0)
         command_layout.addWidget(self.command_input)
 
@@ -9595,20 +9373,19 @@ class RemoteControlSubTab(QWidget):
 
         # Output area with color coding
         output_group = QGroupBox("Command Output")
-        output_group.setStyleSheet(self._get_groupbox_style())
         output_layout = QVBoxLayout(output_group)
 
         self.output_text = QTextEdit()
         self.output_text.setReadOnly(True)
         self.output_text.setStyleSheet("""
             QTextEdit {
-                background: #0b111e;
-                color: #aeb9cc;
-                border: 1px solid rgba(0, 229, 255, 0.2);
+                background: #0d1117;
+                color: #c9d1d9;
+                border: 1px solid #30363d;
                 border-radius: 6px;
-                padding: 10px;
+                padding: 8px;
                 font-family: Consolas, monospace;
-                font-size: 13px;
+                font-size: 11px;
             }
         """)
         output_layout.addWidget(self.output_text)
@@ -9708,60 +9485,6 @@ class RemoteControlSubTab(QWidget):
         layout.addWidget(close_btn)
 
         history_dialog.exec_()
-
-    def _get_combo_style(self):
-        return """
-            QComboBox {
-                padding: 6px 12px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
-                border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
-                font-size: 13px;
-                font-weight: bold;
-            }
-            QComboBox::drop-down {
-                border: none;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #1a263d;
-                color: #00e5ff;
-            }
-        """
-
-    def _get_btn_style(self):
-        return """
-            QPushButton {
-                padding: 6px 16px;
-                border: 1px solid rgba(0, 229, 255, 0.2);
-                border-radius: 6px;
-                background-color: #111d30;
-                color: #aeb9cc;
-                font-weight: bold;
-                font-size: 13px;
-            }
-            QPushButton:hover {
-                background-color: #1a263d;
-                border-color: #00e5ff;
-            }
-        """
-
-    def _get_groupbox_style(self):
-        return """
-            QGroupBox {
-                border: 1px solid rgba(0, 229, 255, 0.2);
-                border-radius: 8px;
-                margin-top: 2ex;
-                font-weight: bold;
-                color: #00e5ff;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                left: 10px;
-                padding: 0 5px;
-                color: #00e5ff;
-            }
-        """
 
 
 class StatisticsTab(QWidget):
@@ -9979,59 +9702,31 @@ class SettingsTab(QWidget):
         main_layout.setSpacing(25)
         self.setStyleSheet("""
             QGroupBox {
-                font-size: 14px;
-                font-weight: 700;
-                color: #00bcd4;
-                border: none;
-                border-radius: 14px;
-                margin-top: 14px;
-                padding: 18px;
-                background-color: #111d30;
-            }
-            QGroupBox::title {
-                subcontrol-origin: margin;
-                padding: 4px 14px;
-                color: #4dd0e1;
-                background-color: #0d1525;
-                border: none;
-                border-radius: 8px;
+                font-size: 15px;
+                font-weight: bold;
+                color: #3498db;
+                border: 2px solid #3498db;
+                border-radius: 10px;
+                margin-top: 10px;
+                padding: 10px;
             }
             QLabel {
                 font-size: 13px;
-                color: #8899b5;
-                border: none;
             }
             QPushButton {
-                padding: 10px 20px;
-                border-radius: 10px;
-                font-weight: 700;
-                border: none;
-                font-size: 13px;
+                padding: 8px 15px;
+                border-radius: 8px;
+                font-weight: bold;
             }
             QPushButton:hover {
-                background-color: rgba(0, 188, 212, 0.15);
-                color: #80deea;
+                background-color: #2980b9;
+                color: white;
             }
-            QSpinBox {
-                background-color: #0d1525;
-                border: none;
-                border-radius: 8px;
-                padding: 8px 12px;
-                color: #d0d8e8;
-            }
-            QComboBox {
-                background-color: #0d1525;
-                border: none;
-                border-radius: 8px;
-                padding: 8px 12px;
-                color: #d0d8e8;
-            }
-            QComboBox::drop-down { border: none; }
         """)
 
         general_group = QGroupBox("⚙️ General Settings")
         general_layout = QFormLayout()
-        general_layout.setSpacing(14)
+        general_layout.setSpacing(12)
 
         self.alert_threshold = QSpinBox()
         self.alert_threshold.setRange(1, 10)
@@ -10047,10 +9742,10 @@ class SettingsTab(QWidget):
 
         network_group = QGroupBox("🌐 Network Settings")
         net_layout = QFormLayout()
-        net_layout.setSpacing(14)
+        net_layout.setSpacing(12)
 
         self.ip_label = QLabel(self.get_local_ip())
-        self.ip_label.setStyleSheet("font-weight: 700; color: #4dd0e1; border: none;")
+        self.ip_label.setStyleSheet("font-weight: bold; color: #40c4ff;")
         net_layout.addRow("Server IP:", self.ip_label)
 
         self.port_input = QSpinBox()
@@ -10059,17 +9754,16 @@ class SettingsTab(QWidget):
         net_layout.addRow("Port:", self.port_input)
 
         self.conn_status = QLabel("Stopped ❌")
-        self.conn_status.setStyleSheet("color: #f87171; font-weight: 700; border: none;")
+        self.conn_status.setStyleSheet("color: #e74c3c; font-weight: bold;")
         net_layout.addRow("Status:", self.conn_status)
 
         # أزرار التحكم
         btn_layout = QHBoxLayout()
-        btn_layout.setSpacing(14)
         self.start_btn = QPushButton("▶ Start Server")
         self.stop_btn = QPushButton("■ Stop Server")
 
-        self.start_btn.setStyleSheet("QPushButton { background-color: rgba(16, 185, 129, 0.12); color: #34d399; } QPushButton:hover { background-color: rgba(16, 185, 129, 0.22); color: #6ee7b7; }")
-        self.stop_btn.setStyleSheet("QPushButton { background-color: rgba(239, 68, 68, 0.12); color: #f87171; } QPushButton:hover { background-color: rgba(239, 68, 68, 0.22); color: #fca5a5; }")
+        self.start_btn.setStyleSheet("background-color: #2ecc71; color: white;")
+        self.stop_btn.setStyleSheet("background-color: #e74c3c; color: white;")
 
         btn_layout.addWidget(self.start_btn)
         btn_layout.addWidget(self.stop_btn)
@@ -10079,7 +9773,7 @@ class SettingsTab(QWidget):
 
         capture_group = QGroupBox("📡 Capture Settings")
         capture_layout = QFormLayout()
-        capture_layout.setSpacing(14)
+        capture_layout.setSpacing(12)
 
         self.interface_combo = QComboBox()
         self.interface_combo.addItems(["eth0", "wlan0", "en0", "en1", "any"])
@@ -10094,7 +9788,7 @@ class SettingsTab(QWidget):
 
         self.status_label = QLabel("")
         self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setStyleSheet("color: #34d399; font-weight: 700; margin-top: 10px; border: none;")
+        self.status_label.setStyleSheet("color: #2ecc71; font-weight: bold; margin-top: 10px;")
         main_layout.addWidget(self.status_label)
 
         # 🔄 إشارات الأزرار
@@ -10465,35 +10159,26 @@ class MainWindow(QMainWindow):
 
 
     def setup_styles(self):
-        # Load the dedicated QSS theme file for the PyQt5 desktop app
-        qss_file = Path("static/app_theme.qss")
+        # The corrected path now includes the 'static' folder
+        css_file = Path("static/style.css")
 
-        if qss_file.exists():
+        if css_file.exists():
             try:
-                with open(qss_file, "r", encoding="utf-8") as f:
+                with open(css_file, "r", encoding="utf-8") as f:
                     self.setStyleSheet(f.read())
-                print("✅ QSS theme loaded successfully")
             except Exception as e:
-                print(f"⚠️ Error loading QSS theme: {e}")
+                print(f"⚠️ Error loading CSS file: {e}")
         else:
-            # Fallback: try old style.css
-            css_file = Path("static/style.css")
-            if css_file.exists():
-                try:
-                    with open(css_file, "r", encoding="utf-8") as f:
-                        self.setStyleSheet(f.read())
-                except Exception as e:
-                    print(f"⚠️ Error loading CSS file: {e}")
-            else:
-                print("⚠️ No theme file found. Applying default fallback style.")
-                self.setStyleSheet("""
-                    QMainWindow {
-                        background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                            stop:0 #060b18, stop:1 #0a1225);
-                        border: 1px solid rgba(0, 188, 212, 0.08);
-                        border-radius: 12px;
-                    }
-                """)
+            # This fallback style will be used if 'static/style.css' is not found
+            print("⚠️ 'static/style.css' not found. Applying default fallback style.")
+            self.setStyleSheet("""
+                QMainWindow {
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                        stop:0 #0d1b2d, stop:1 #141e30);
+                    border: 1px solid #2c3e50;
+                    border-radius: 8px;
+                }
+            """)
 
     # -------------------- Layout & Widgets -------------------- #
     def setup_central_widget(self):
@@ -10514,216 +10199,63 @@ class MainWindow(QMainWindow):
         self.title_bar.setObjectName("CustomTitleBar")
         self.central_layout.addWidget(self.title_bar)
 
-    @staticmethod
-    def _draw_icon(draw_func, color="#5e8ab4", size=64):
-        """Create a QIcon by drawing with QPainter for crisp, clear icons."""
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.transparent)
-        p = QPainter(pixmap)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        pen = QPen(QColor(color))
-        pen.setWidthF(size / 12.0)
-        pen.setCapStyle(Qt.RoundCap)
-        pen.setJoinStyle(Qt.RoundJoin)
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        draw_func(p, size)
-        p.end()
-        return QIcon(pixmap)
-
     def setup_tabs(self):
-        """Initialize main tab widget with hand-drawn icons and animations"""
+        """تهيئة وتكوين واجهة علامات التبويب الرئيسية (QTabWidget) وربطها بالمكونات"""
 
+        # 1. تهيئة QTabWidget
         self.tabs = QTabWidget()
         self.tabs.setFont(QFont("Segoe UI", 10))
         self.tabs.setDocumentMode(True)
         self.tabs.setTabPosition(QTabWidget.North)
-        self.tabs.setIconSize(QSize(22, 22))
 
-        # Make tabs expand to fill the full width evenly
-        self.tabs.tabBar().setExpanding(True)
-
-        # Connect tab change for animation
-        self.tabs.currentChanged.connect(self._on_tab_changed)
-
+        # تطبيق أنماط CSS لعلامات التبويب
         self.tabs.setStyleSheet("""
             QTabWidget::pane {
                 border: none;
                 background: transparent;
-                top: 0px;
-            }
-            QTabBar {
-                qproperty-drawBase: 0;
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 #0a1220, stop:1 #080e1a);
-                border-bottom: 1px solid #12203a;
             }
             QTabBar::tab {
-                background: transparent;
-                color: #4e6b8a;
-                padding: 14px 8px;
-                margin: 0px;
-                border: none;
-                border-bottom: 3px solid transparent;
-                border-radius: 0px;
-                font-weight: 600;
-                font-size: 13px;
+                background-color: #1b263b;
+                color: #bfc9d4;
+                padding: 8px 20px;
+                margin: 2px;
+                border-radius: 6px;
             }
             QTabBar::tab:selected {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(0, 229, 255, 0.08), stop:1 transparent);
-                color: #00e5ff;
-                font-weight: 700;
-                border-bottom: 3px solid #00e5ff;
+                background-color: #00bcd4;
+                color: #ffffff;
+                font-weight: bold;
             }
-            QTabBar::tab:hover:!selected {
-                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                    stop:0 rgba(0, 188, 212, 0.04), stop:1 transparent);
-                color: #7aa0c0;
-                border-bottom: 3px solid rgba(0, 188, 212, 0.30);
-            }
-            QTabBar::tab:first {
-                margin-left: 6px;
-            }
-            QTabBar::tab:last {
-                margin-right: 6px;
+            QTabBar::tab:hover {
+                background-color: #2e3f57;
             }
         """)
 
         self.logs_controller = LogsTabController()
 
-        # --- Hand-drawn icon functions ---
-        def _ico_dashboard(p, s):
-            m, g = s * 0.18, s * 0.08
-            w = (s - 2 * m - g) / 2
-            p.drawRoundedRect(QRectF(m, m, w, w), s * 0.06, s * 0.06)
-            p.drawRoundedRect(QRectF(m + w + g, m, w, w), s * 0.06, s * 0.06)
-            p.drawRoundedRect(QRectF(m, m + w + g, w, w), s * 0.06, s * 0.06)
-            p.drawRoundedRect(QRectF(m + w + g, m + w + g, w, w), s * 0.06, s * 0.06)
+        self.tabs.addTab(DashboardTab(self.data_fetcher), "Dashboard")
 
-        def _ico_network(p, s):
-            m = s * 0.15
-            cy = s * 0.5
-            pts = [
-                (m, cy),
-                (s * 0.30, cy),
-                (s * 0.40, s * 0.80),
-                (s * 0.60, s * 0.20),
-                (s * 0.70, cy),
-                (s - m, cy)
-            ]
-            path = QPainterPath()
-            path.moveTo(pts[0][0], pts[0][1])
-            for pt in pts[1:]:
-                path.lineTo(pt[0], pt[1])
-            p.drawPath(path)
+        self.tabs.addTab(NetworkMonitoringTab(self.data_fetcher), "Network Monitoring")
 
-        def _ico_bell(p, s):
-            cx = s * 0.5
-            p.drawEllipse(QRectF(cx - s * 0.05, s * 0.12, s * 0.10, s * 0.10))
-            path = QPainterPath()
-            path.moveTo(s * 0.20, s * 0.60)
-            path.quadTo(s * 0.20, s * 0.30, cx, s * 0.22)
-            path.quadTo(s * 0.80, s * 0.30, s * 0.80, s * 0.60)
-            path.lineTo(s * 0.85, s * 0.70)
-            path.lineTo(s * 0.15, s * 0.70)
-            path.closeSubpath()
-            p.drawPath(path)
-            p.drawLine(int(s * 0.40), int(s * 0.75), int(s * 0.60), int(s * 0.75))
-            p.drawArc(QRectF(s * 0.38, s * 0.72, s * 0.24, s * 0.16), 0, -180 * 16)
+        self.tabs.addTab(AlertsAndLogsTab(self.data_fetcher, self.logs_controller), "Alerts & Logs")
 
-        def _ico_monitor(p, s):
-            m = s * 0.12
-            p.drawRoundedRect(QRectF(m, s * 0.18, s - 2 * m, s * 0.48), s * 0.05, s * 0.05)
-            cx = s * 0.5
-            p.drawLine(int(cx), int(s * 0.66), int(cx), int(s * 0.78))
-            p.drawLine(int(s * 0.32), int(s * 0.78), int(s * 0.68), int(s * 0.78))
+        self.tabs.addTab(MonitoredDevicesTab(self.data_fetcher), "Monitored Devices")
 
-        def _ico_cpu(p, s):
-            m = s * 0.22
-            box = QRectF(m, m, s - 2 * m, s - 2 * m)
-            p.drawRoundedRect(box, s * 0.05, s * 0.05)
-            inner_m = s * 0.35
-            p.drawRoundedRect(QRectF(inner_m, inner_m, s - 2 * inner_m, s - 2 * inner_m), s * 0.03, s * 0.03)
-            pin_len = s * 0.08
-            for frac in [0.38, 0.62]:
-                pos = s * frac
-                p.drawLine(int(pos), int(m - pin_len), int(pos), int(m))
-                p.drawLine(int(pos), int(s - m), int(pos), int(s - m + pin_len))
-                p.drawLine(int(m - pin_len), int(pos), int(m), int(pos))
-                p.drawLine(int(s - m), int(pos), int(s - m + pin_len), int(pos))
+        self.tabs.addTab(AITab(self.ai), "AI")
 
-        def _ico_barchart(p, s):
-            m, b = s * 0.18, s * 0.80
-            p.drawLine(int(m), int(b), int(s - m), int(b))
-            bw = s * 0.12
-            bars = [(0.28, 0.45), (0.45, 0.25), (0.62, 0.55)]
-            for cx_frac, top_frac in bars:
-                x = s * cx_frac - bw / 2
-                top = s * top_frac
-                p.drawRoundedRect(QRectF(x, top, bw, b - top), s * 0.03, s * 0.03)
+        self.tabs.addTab(StatisticsTab(), "Statistics")
 
-        def _ico_file(p, s):
-            m = s * 0.20
-            fold = s * 0.18
-            path = QPainterPath()
-            path.moveTo(s * 0.65, m)
-            path.lineTo(m, m)
-            path.lineTo(m, s - m)
-            path.lineTo(s - m, s - m)
-            path.lineTo(s - m, m + fold)
-            path.lineTo(s * 0.65, m)
-            path.moveTo(s * 0.65, m)
-            path.lineTo(s * 0.65, m + fold)
-            path.lineTo(s - m, m + fold)
-            p.drawPath(path)
-            line_l, line_r = s * 0.32, s * 0.68
-            p.drawLine(int(line_l), int(s * 0.52), int(line_r), int(s * 0.52))
-            p.drawLine(int(line_l), int(s * 0.64), int(line_r), int(s * 0.64))
+        # التقارير
+        self.tabs.addTab(ReportsTab(), "Reports")
 
-        def _ico_gear(p, s):
-            cx, cy, r = s * 0.5, s * 0.5, s * 0.14
-            p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
-            import math
-            teeth = 8
-            r_out = s * 0.36
-            r_in = s * 0.28
-            for i in range(teeth):
-                angle = i * (2 * math.pi / teeth) - math.pi / 2
-                x1 = cx + r_in * math.cos(angle)
-                y1 = cy + r_in * math.sin(angle)
-                x2 = cx + r_out * math.cos(angle)
-                y2 = cy + r_out * math.sin(angle)
-                p.drawLine(int(x1), int(y1), int(x2), int(y2))
-            p.drawEllipse(QRectF(cx - r_in, cy - r_in, r_in * 2, r_in * 2))
+        # الإعدادات
+        self.tabs.addTab(SettingsTab(self.server_manager), "Settings")
 
-        def _ico_info(p, s):
-            cx, cy, r = s * 0.5, s * 0.5, s * 0.32
-            p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
-            p.drawLine(int(cx), int(s * 0.45), int(cx), int(s * 0.65))
-            p.drawEllipse(QRectF(cx - s * 0.03, s * 0.32, s * 0.06, s * 0.06))
+        # حول البرنامج
+        self.tabs.addTab(AboutTab(), "About")
 
-        ico = self._draw_icon
-        c_normal = "#5e8ab4"
-
-        self.tabs.addTab(DashboardTab(self.data_fetcher), ico(_ico_dashboard, c_normal), "Dashboard")
-        self.tabs.addTab(NetworkMonitoringTab(self.data_fetcher), ico(_ico_network, c_normal), "Network")
-        self.tabs.addTab(AlertsAndLogsTab(self.data_fetcher, self.logs_controller), ico(_ico_bell, c_normal), "Alerts & Logs")
-        self.tabs.addTab(MonitoredDevicesTab(self.data_fetcher), ico(_ico_monitor, c_normal), "Devices")
-        self.tabs.addTab(AITab(self.ai), ico(_ico_cpu, c_normal), "AI")
-        self.tabs.addTab(StatisticsTab(), ico(_ico_barchart, c_normal), "Statistics")
-        self.tabs.addTab(ReportsTab(), ico(_ico_file, c_normal), "Reports")
-        self.tabs.addTab(SettingsTab(self.server_manager), ico(_ico_gear, c_normal), "Settings")
-        self.tabs.addTab(AboutTab(), ico(_ico_info, c_normal), "About")
-
+        # 3. إضافة علامة التبويب إلى التخطيط المركزي
         self.central_layout.addWidget(self.tabs, stretch=1)
-
-    def _on_tab_changed(self, index):
-        """Animate tab content when switching tabs."""
-        widget = self.tabs.widget(index)
-        if widget:
-            fade_in_widget(widget, duration=350, delay=0)
 
     def setup_status_bar(self):
         """Custom floating status notification widget (no bottom bar)."""
@@ -10871,18 +10403,18 @@ def main():
     app.setStyle("Fusion")
 
     palette = QPalette()
-    palette.setColor(QPalette.Window, QColor(6, 11, 24))
-    palette.setColor(QPalette.WindowText, QColor(220, 228, 239))
-    palette.setColor(QPalette.Base, QColor(8, 14, 30))
-    palette.setColor(QPalette.AlternateBase, QColor(10, 18, 37))
-    palette.setColor(QPalette.ToolTipBase, QColor(10, 20, 40))
-    palette.setColor(QPalette.ToolTipText, QColor(77, 208, 225))
-    palette.setColor(QPalette.Text, QColor(220, 228, 239))
-    palette.setColor(QPalette.Button, QColor(15, 22, 40))
-    palette.setColor(QPalette.ButtonText, QColor(184, 208, 232))
-    palette.setColor(QPalette.BrightText, QColor(0, 229, 255))
-    palette.setColor(QPalette.Highlight, QColor(0, 188, 212))
-    palette.setColor(QPalette.HighlightedText, Qt.white)
+    palette.setColor(QPalette.Window, QColor(26, 36, 54))
+    palette.setColor(QPalette.WindowText, Qt.white)
+    palette.setColor(QPalette.Base, QColor(15, 26, 43))
+    palette.setColor(QPalette.AlternateBase, QColor(26, 36, 54))
+    palette.setColor(QPalette.ToolTipBase, Qt.white)
+    palette.setColor(QPalette.ToolTipText, Qt.white)
+    palette.setColor(QPalette.Text, Qt.white)
+    palette.setColor(QPalette.Button, QColor(26, 36, 54))
+    palette.setColor(QPalette.ButtonText, Qt.white)
+    palette.setColor(QPalette.BrightText, Qt.red)
+    palette.setColor(QPalette.Highlight, QColor(0, 255, 255))
+    palette.setColor(QPalette.HighlightedText, Qt.black)
     app.setPalette(palette)
 
     window = MainWindow()
