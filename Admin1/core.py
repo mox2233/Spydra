@@ -1584,12 +1584,73 @@ from PyQt5.QtCore import QThread, QObject, pyqtSignal, Qt
 
 def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowProcessor,
                      ai: AIAttackDetector, monitor: NetworkMonitor):
-
-    """Server that receives data from Agents"""
     import uuid
     import datetime
     from flask import Flask, jsonify, request
+    def start_lan_discovery_responder(server_port):
+        import socket
+        import threading
 
+        def responder():
+            try:
+                udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                udp_sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+                udp_sock.bind(("", 5005))
+                print("📡 [LAN] Auto-Discovery Responder listening on UDP 5005...")
+
+                while True:
+                    data, addr = udp_sock.recvfrom(1024)
+                    if data.decode() == "C2_DISCOVERY_PING":
+                        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                        s.connect(('8.8.8.8', 80))
+                        local_ip = s.getsockname()[0]
+                        s.close()
+
+                        reply = f"C2_DISCOVERY_PONG:{local_ip}:{server_port}"
+                        udp_sock.sendto(reply.encode(), addr)
+            except Exception:
+                pass
+
+        threading.Thread(target=responder, daemon=True, name="LAN-Discovery").start()
+    def start_duckdns_updater():
+        import requests
+        import time
+        import threading
+        import socket
+
+        DUCKDNS_DOMAIN = "my-agent-c2"
+        DUCKDNS_TOKEN = "8db6b716-4218-494c-9f1a-cfca53fee7f9"
+
+        def get_local_ip():
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                s.connect(('8.8.8.8', 80))
+                ip = s.getsockname()[0]
+                s.close()
+                return ip
+            except Exception:
+                return "127.0.0.1"
+
+        def updater():
+            print(f"🌍 [DDNS] Starting DuckDNS updater for {DUCKDNS_DOMAIN}.duckdns.org...")
+            while True:
+                try:
+                    local_ip = get_local_ip()
+                    print(f"🏠 [LOCAL] Server Local IP is: {local_ip}")
+
+                    url = f"https://www.duckdns.org/update?domains={DUCKDNS_DOMAIN}&token={DUCKDNS_TOKEN}&ip="
+                    response = requests.get(url, timeout=10)
+
+                    if response.text.strip() == "OK":
+                        print(f"🌍 [DDNS] ✅ Public IP updated successfully on DuckDNS.")
+                    else:
+                        print(f"🌍 [DDNS] ⚠️ Failed to update IP: {response.text}")
+                except Exception as e:
+                    print(f"🌍 [DDNS] ❌ Error connecting to DuckDNS: {e}")
+
+                time.sleep(300)
+
+        threading.Thread(target=updater, daemon=True, name="DuckDNS-Updater").start()
     try:
         mediator = FlowDataMediator(monitor)
         mediator.set_ai_detector(ai)
@@ -1651,13 +1712,13 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
         @app.route("/api/devices", methods=["GET"])
         def get_devices_route():
             try:
-                devices = get_devices()
+                devices = db.get_devices()
                 devices_dict = [
                     {
                         "id": device.get("id"),
-                        "name": device.get("hostname", "Unknown"),
+                        "name": device.get("name", "Unknown"),
                         "ip": device.get("ip", "Unknown"),
-                        "os": device.get("os", "Unknown"),
+                        "mac": device.get("mac", "Unknown"),
                         "status": device.get("status", "Offline"),
                         "last_seen": device.get("last_seen", None),
                     }
@@ -1665,6 +1726,7 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 ]
                 return jsonify(devices_dict), 200
             except Exception as e:
+                import traceback
                 print(f"❌ Error in /api/devices: {e}")
                 traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
@@ -1710,6 +1772,7 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
 
+        @app.route("/api/commands", methods=["GET"])
         def get_pending_commands_route():
             import traceback
             try:
@@ -1801,9 +1864,7 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
 
         @app.route("/api/monitor/interfaces", methods=["GET"])
         def get_network_interfaces():
-            """
-            إرجاع قائمة بواجهات الشبكة المتاحة
-            """
+
             try:
                 interfaces = monitor.get_interfaces()
                 return jsonify(interfaces), 200
@@ -1814,15 +1875,12 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
         @app.route("/api/monitor/start", methods=["POST"])
         def start_capture():
             try:
-                data = request.json
-                if data:
-                    mode = data.get("mode", "local")
-                    agent = data.get("agent")
-                    iface = data.get("iface", "eth0")
-                else:
-                    mode = request.args.get("mode", "local")
-                    agent = request.args.get("agent")
-                    iface = request.args.get("iface", "eth0")
+                data = request.json or {}
+                mode = data.get("mode", request.args.get("mode", "local"))
+                agent = data.get("agent", request.args.get("agent"))
+                iface = data.get("iface", request.args.get("iface", "eth0"))
+
+                success = False
 
                 if mode == "local":
                     available_interfaces = monitor.get_interfaces()
@@ -1832,31 +1890,65 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                             "available_interfaces": available_interfaces
                         }), 400
 
-                if mode == "remote":
-                    if not agent:
-                        return jsonify({"error": "Agent IP is required for remote capture"}), 400
+                    success = monitor.start_sniffer_real(
+                        iface=iface,
+                        mode=mode,
+                        bpf_filter=""
+                    )
 
-                    agent_id = next((a["id"] for a in db.get_agents() if a["ip"] == agent), None)
+                elif mode == "remote":
+                    if not agent:
+                        return jsonify({"error": "Agent identifier is required for remote capture"}), 400
+
+                    agent_id = None
+                    for a in db.get_agents():
+                        if str(a.get("id")) == str(agent) or str(a.get("ip")) == str(agent) or str(a.get("mac")) == str(
+                                agent):
+                            agent_id = a.get("id")
+                            break
 
                     if agent_id is None:
                         return jsonify({"error": "Agent not found"}), 404
 
                     monitor.set_agent(agent_id)
 
-                success = monitor.start_sniffer_real(
-                    iface=iface,
-                    mode=mode,
-                    bpf_filter=""
-                )
+                    try:
+                        import time
+                        db.save_new_command({
+                            "agent_id": int(agent_id),
+                            "command_type": "start_capture",
+                            "parameters": {"iface": iface},
+                            "status": "pending",
+                            "source": "System",
+                            "timestamp": str(time.time()),
+                            "output": ""
+                        })
+                    except Exception:
+                        pass
+
+                    monitor.mode = "remote"
+                    monitor._running = True
+                    if hasattr(monitor, "_live_flows"):
+                        with monitor._live_flows_lock:
+                            monitor._live_flows.clear()
+                    success = True
 
                 if success:
-                    ai.start()  # بدء كاشف الذكاء الاصطناعي
+                    try:
+                        if hasattr(ai, 'is_alive'):
+                            if not ai.is_alive():
+                                ai.start()
+                        elif hasattr(ai, 'running') and not getattr(ai, 'running', True):
+                            ai.start()
+                    except Exception:
+                        pass
                     return jsonify({"status": "started", "mode": mode, "iface": iface}), 200
                 else:
                     return jsonify({"error": "Failed to start capture"}), 500
 
             except Exception as e:
-                print(f"❌ Error starting capture: {str(e)}")
+                import traceback
+                traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
 
         @app.route("/api/monitor/stop", methods=["POST"])
@@ -1865,12 +1957,31 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 if not monitor.is_running():
                     return jsonify({"error": "Capture is not running"}), 400
 
+                if hasattr(monitor, 'mode') and monitor.mode == "remote" and hasattr(monitor,
+                                                                                     'current_agent_id') and monitor.current_agent_id:
+                    import time
+                    db.save_new_command({
+                        "agent_id": monitor.current_agent_id,
+                        "command_type": "stop_capture",
+                        "parameters": {},
+                        "status": "pending",
+                        "source": "System",
+                        "timestamp": str(time.time()),
+                        "output": ""
+                    })
+
                 monitor.stop_sniffer()
-                ai.stop()
+
+                try:
+                    if hasattr(ai, 'stop'):
+                        ai.stop()
+                except Exception:
+                    pass
 
                 return jsonify({"status": "stopped"}), 200
             except Exception as e:
-                print(f"❌ Error stopping capture: {str(e)}")
+                import traceback
+                traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
 
         @app.route("/api/monitor/packets", methods=["GET"])
@@ -1879,47 +1990,72 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 limit = request.args.get("limit", 50, type=int)
                 limit = max(1, min(limit, 500))
 
+                if not hasattr(monitor, "_live_flows") or monitor._live_flows is None:
+                    return jsonify([]), 200
+
                 with monitor._live_flows_lock:
+                    if len(monitor._live_flows) == 0:
+                        return jsonify([]), 200
                     recent_flows = list(monitor._live_flows)[-limit:]
 
                 packets = []
                 for i, flow in enumerate(recent_flows, start=1):
-                    p_data = flow.copy()
+                    try:
+                        if not isinstance(flow, dict):
+                            continue
 
-                    s_ip = p_data.get("src_ip") or p_data.get("src") or "0.0.0.0"
-                    d_ip = p_data.get("dst_ip") or p_data.get("dst") or "0.0.0.0"
-                    proto = p_data.get("protocol") or p_data.get("proto") or "TCP"
+                        p_data = flow.copy()
 
-                    p_data.update({
-                        "ID": i,
-                        "time": p_data.get("timestamp") or datetime.datetime.now().strftime("%H:%M:%S"),
-                        "src_ip": s_ip,
-                        "dst_ip": d_ip,
-                        "protocol": proto,
-                        "src": s_ip,
-                        "dst": d_ip,
-                        "proto": proto,
-                        "src_port": p_data.get("src_port", "N/A"),
-                        "dst_port": p_data.get("dst_port", "N/A"),
-                        "len": p_data.get("byte_count") or p_data.get("len", 0),
-                        "interface": p_data.get("interface", "Unknown")
-                    })
-                    packets.append(p_data)
+                        for key, value in p_data.items():
+                            if isinstance(value, bytes):
+                                p_data[key] = value.hex()
+
+                        s_ip = p_data.get("src_ip") or p_data.get("src") or "0.0.0.0"
+                        d_ip = p_data.get("dst_ip") or p_data.get("dst") or "0.0.0.0"
+                        proto = p_data.get("protocol") or p_data.get("proto") or "TCP"
+
+                        raw_time = p_data.get("timestamp")
+                        if isinstance(raw_time, (int, float)):
+                            import datetime
+                            formatted_time = datetime.datetime.fromtimestamp(raw_time).strftime("%H:%M:%S")
+                        else:
+                            import datetime
+                            formatted_time = str(raw_time) if raw_time else datetime.datetime.now().strftime("%H:%M:%S")
+
+                        p_data.update({
+                            "ID": i,
+                            "time": formatted_time,
+                            "src_ip": s_ip,
+                            "dst_ip": d_ip,
+                            "protocol": proto,
+                            "src": s_ip,
+                            "dst": d_ip,
+                            "proto": proto,
+                            "src_port": str(p_data.get("src_port", "")),
+                            "dst_port": str(p_data.get("dst_port", "")),
+                            "len": p_data.get("byte_count") or p_data.get("len", 0),
+                            "interface": p_data.get("interface", "Unknown")
+                        })
+                        packets.append(p_data)
+                    except Exception:
+                        continue
 
                 return jsonify(packets), 200
-            except Exception:
+
+            except Exception as e:
+                import traceback
+                traceback.print_exc()
                 return jsonify([]), 200
+
         @app.route("/api/monitor/traffic_rate", methods=["GET"])
         def get_traffic_rate():
             try:
                 traffic_data = monitor.get_traffic_rate_data()
                 return jsonify(traffic_data), 200
             except Exception as e:
-                print(f"❌ API Error: /api/monitor/traffic_rate failed with: {e}")
+                import traceback
                 traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
-
-
 
         @app.route("/api/logs", methods=["GET"])
         def get_system_logs():
@@ -2021,74 +2157,79 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 print(f"❌ [API ERROR] Failed to create command: {e}")
                 traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
+
         @app.route("/api/agent/checkin", methods=["POST"])
         def agent_checkin():
             try:
                 data = request.get_json()
-                agent_identifier = data.get("agent_id") or data.get("ip") or data.get("agent_ip")
+                agent_identifier = data.get("agent_id")
+                new_ip = data.get("ip")
+
                 if not agent_identifier:
                     return jsonify({"error": "Agent identifier required"}), 400
+
                 cpu_usage = data.get("cpu_usage")
                 memory_usage = data.get("memory_usage")
                 version = data.get("version")
-                db.update_agent_status(agent_identifier, status="Online", cpu_usage=cpu_usage,
-                                       memory_usage=memory_usage, version=version)
+
+                db.update_agent_status(
+                    agent_identifier,
+                    status="Online",
+                    cpu_usage=cpu_usage,
+                    memory_usage=memory_usage,
+                    version=version,
+                    ip=new_ip
+                )
+
                 global active_agents
                 now = datetime.datetime.now()
-                current_agent_ip = data.get("ip")
-                found_in_memory = False
-                agent_ip_key = None
-                if current_agent_ip in active_agents:
-                    agent_ip_key = current_agent_ip
-                    found_in_memory = True
-                elif agent_identifier and str(agent_identifier).isdigit():
-                    target_id_str = str(agent_identifier)
-                    for ip_key_candidate, info in active_agents.items():
-                        if str(info.get("id")) == target_id_str:
-                            agent_ip_key = ip_key_candidate
-                            found_in_memory = True
-                            break
-                if not found_in_memory:
-                    agent_ip_key = None
-                if found_in_memory and agent_ip_key is not None:
-                    active_agents[agent_ip_key]["last_seen"] = now
-                    active_agents[agent_ip_key]["status"] = "Online"
+
+                old_ip_key = None
+                for ip_key, info in list(active_agents.items()):
+                    if str(info.get("id")) == str(agent_identifier):
+                        old_ip_key = ip_key
+                        break
+
+                if old_ip_key:
+                    agent_data = active_agents.pop(old_ip_key)
+                    agent_data["ip"] = new_ip
+                    agent_data["last_seen"] = now
+                    agent_data["status"] = "Online"
                     if cpu_usage is not None:
-                        active_agents[agent_ip_key]["cpu_usage"] = cpu_usage
+                        agent_data["cpu_usage"] = cpu_usage
                     if memory_usage is not None:
-                        active_agents[agent_ip_key]["memory_usage"] = memory_usage
+                        agent_data["memory_usage"] = memory_usage
                     if version is not None:
-                        active_agents[agent_ip_key]["version"] = version
+                        agent_data["version"] = version
+
+                    active_agents[new_ip] = agent_data
                 else:
-                    agent_data_from_db = None
                     try:
                         all_agents = db.get_agents()
-                        id_str = str(agent_identifier)
-                        for agent in all_agents:
-                            if str(agent.get("id")) == id_str or str(agent.get("ip")) == id_str:
-                                agent_data_from_db = agent
-                                break
+                        agent_data_from_db = next((a for a in all_agents if str(a.get("id")) == str(agent_identifier)),
+                                                  None)
+                        if agent_data_from_db:
+                            agent_data_from_db["ip"] = new_ip
+                            agent_data_from_db["last_seen"] = now
+                            agent_data_from_db["status"] = "Online"
+                            if cpu_usage is not None:
+                                agent_data_from_db["cpu_usage"] = cpu_usage
+                            if memory_usage is not None:
+                                agent_data_from_db["memory_usage"] = memory_usage
+                            if version is not None:
+                                agent_data_from_db["version"] = version
+
+                            active_agents[new_ip] = agent_data_from_db
                     except:
                         pass
-                    if agent_data_from_db:
-                        ip_key = agent_data_from_db.get("ip")
-                        if ip_key:
-                            active_agents[ip_key] = agent_data_from_db
-                            active_agents[ip_key]["last_seen"] = now
-                            active_agents[ip_key]["status"] = "Online"
-                            if cpu_usage is not None:
-                                active_agents[ip_key]["cpu_usage"] = cpu_usage
-                            if memory_usage is not None:
-                                active_agents[ip_key]["memory_usage"] = memory_usage
-                            if version is not None:
-                                active_agents[ip_key]["version"] = version
+
                 commands = db.get_pending_commands(agent_identifier)
                 return jsonify({"status": "ok", "commands": commands}), 200
+
             except Exception as e:
                 import traceback
                 traceback.print_exc()
                 return jsonify({"error": "Internal Server Error"}), 500
-
         @app.route("/api/agent/report", methods=["POST"])
         def agent_report():
             try:
@@ -2179,12 +2320,14 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 data = request.json
 
                 if not data:
-                    print("🚨 [AGENT REGISTER] 🛑 ERROR: No data received.")
+                    print("[AGENT REGISTER] ERROR: No data received.")
                     return jsonify({"error": "No data received"}), 400
 
                 ip = data.get("ip")
+                mac_address = data.get("mac", "Unknown")
+
                 if not ip:
-                    print("🚨 [AGENT REGISTER] 🛑 ERROR: Missing IP address.")
+                    print("[AGENT REGISTER] ERROR: Missing IP address.")
                     return jsonify({"error": "Missing IP address"}), 400
 
                 agent_data = {
@@ -2192,44 +2335,45 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                     "ip": ip,
                     "os": data.get("os", "Unknown"),
                     "username": data.get("username", "Unknown"),
-                    "mac": data.get("mac", "Unknown"),
+                    "mac": mac_address,
                     "version": data.get("version", "N/A"),
                     "cpu_usage": data.get("cpu_usage", 0.0),
                     "memory_usage": data.get("memory_usage", 0.0),
                     "status": "Online",
                     "last_seen": datetime.datetime.now()
                 }
-                print(f"\n🌟 [AGENT REGISTER] 📥 Received Registration Request from IP: {ip}.")
+                print(f"[AGENT REGISTER] Received Registration Request from IP: {ip} | MAC: {mac_address}.")
 
                 agent_id = None
                 token = None
 
                 try:
-                    existing_agents = [a for a in db.get_agents() if a["ip"] == ip]
+                    existing_agents = [a for a in db.get_agents() if
+                                       a.get("mac") == mac_address and mac_address != "Unknown"]
 
                     if not existing_agents:
                         agent_data["token"] = str(uuid.uuid4())
                         agent_id = db.save_agent(agent_data)
                         token = agent_data["token"]
-                        print(f"🌟 [DB SAVE] 🔑 New Agent Registered. ID: {agent_id}. Token Generated.")
+                        print(f"[DB SAVE] New Agent Registered. ID: {agent_id}. Token Generated.")
                     else:
                         agent_info = existing_agents[0]
                         agent_id = agent_info["id"]
                         token = agent_info.get("token") or str(uuid.uuid4())
                         agent_data["token"] = token
-                        print(f"🌟 [DB SAVE] 🔄 Existing Agent Updated. ID: {agent_id}.")
+                        print(f"[DB SAVE] Existing Agent Updated. ID: {agent_id}. New IP: {ip}")
 
                         with db._get_conn() as conn:
                             c = conn.cursor()
                             c.execute(
                                 """
                                 UPDATE agents SET 
-                                    status=?, last_seen=CURRENT_TIMESTAMP, token=?, mac=?, 
+                                    status=?, last_seen=CURRENT_TIMESTAMP, token=?, ip=?, 
                                     version=?, cpu_usage=?, memory_usage=? 
                                 WHERE id=?
                                 """,
                                 (
-                                    agent_data["status"], token, agent_data["mac"],
+                                    agent_data["status"], token, agent_data["ip"],
                                     agent_data["version"], agent_data["cpu_usage"],
                                     agent_data["memory_usage"], agent_id
                                 )
@@ -2239,14 +2383,14 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                     device_info = {
                         "name": agent_data["hostname"],
                         "ip": ip,
-                        "mac": agent_data["mac"],
+                        "mac": mac_address,
                         "status": agent_data["status"]
                     }
                     db.upsert_device(device_info)
-                    print("🌟 [DB COMMIT] ✅ Database changes committed successfully.")
+                    print("[DB COMMIT] Database changes committed successfully.")
 
                 except Exception as db_err:
-                    print(f"🚨 [DB ERROR] ❌ Database Error: Failed to save/update agent: {db_err}")
+                    print(f"[DB ERROR] Database Error: Failed to save/update agent: {db_err}")
 
                 if agent_id is not None:
                     agent_data["id"] = agent_id
@@ -2254,9 +2398,14 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                     agent_data["token"] = token
 
                 global active_agents
+
+                keys_to_remove = [k for k, v in active_agents.items() if v.get("id") == agent_id]
+                for k in keys_to_remove:
+                    active_agents.pop(k, None)
+
                 active_agents[ip] = agent_data
                 print(
-                    f"🌟 [MEMORY UPDATE] 📡 Agent {ip} added/updated in active_agents list. Total Active: {len(active_agents)}.")
+                    f"[MEMORY UPDATE] Agent {ip} added/updated in active_agents list. Total Active: {len(active_agents)}.")
 
                 return jsonify({
                     "message": "Agent registered successfully",
@@ -2266,7 +2415,7 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
 
             except Exception as e:
                 import traceback
-                print(f"🚨 [CRITICAL ERROR] ❌ Critical Error in /api/agent/register: {e}")
+                print(f"[CRITICAL ERROR] Critical Error in /api/agent/register: {e}")
                 traceback.print_exc()
                 return jsonify({"error": "Internal Server Error"}), 500
 
@@ -2294,7 +2443,6 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 traceback.print_exc()
                 return jsonify({"error": str(e)}), 500
 
-
         @app.errorhandler(404)
         def page_not_found(e):
             print(f"⚠️ Unknown route requested: {request.path}")
@@ -2311,7 +2459,10 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
                 expired = []
 
                 for agent_ip, agent in list(active_agents.items()):
-                    last_seen = agent["last_seen"]
+                    last_seen = agent.get("last_seen")
+                    if not last_seen:
+                        continue
+
                     diff = (now - last_seen).total_seconds()
 
                     if diff > 120:
@@ -2329,23 +2480,32 @@ def run_flask_server(ip: str, port: int, db: DatabaseManager, processor: FlowPro
 
         threading.Thread(target=cleanup_agents, daemon=True).start()
 
-        print(f"🚀 Flask server running on {ip}:{port}")
+        start_lan_discovery_responder(port)
+        start_duckdns_updater()
+
+        print(f"🚀 Flask app initialized and routing configured for {ip}:{port}")
         print("✅ Available routes:")
         for rule in app.url_map.iter_rules():
             print(f"   {rule}")
 
-        app.run(host=ip, port=port, debug=False)
+        return app
 
     except Exception as e:
+        import traceback
         print(f"❌ General error during server startup: {str(e)}")
         traceback.print_exc()
         raise
-
 
 from ai import AIAttackDetector
 import threading
 import socket
 import traceback
+from PyQt5.QtCore import QTimer
+
+import threading
+import socket
+import traceback
+from werkzeug.serving import make_server
 from PyQt5.QtCore import QTimer
 
 
@@ -2356,20 +2516,24 @@ class ServerManager:
         self.ai = ai
         self.monitor = monitor
         self.server_thread = None
+        self.server = None
         self.lock = threading.Lock()
         self.is_shutting_down = False
+
+    def _is_port_available(self, port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            return sock.connect_ex(('127.0.0.1', port)) != 0
 
     def start_server(self, ip: str, port: int) -> bool:
         with self.lock:
             try:
-                if self.is_shutting_down:
-                    return False
+                self.is_shutting_down = False
 
-                if not is_port_available(port):
+                if not self._is_port_available(port):
                     print(f"❌ Port {port} is already in use!")
                     return False
 
-                if self.server_thread and self.server_thread.is_alive():
+                if self.is_running():
                     print("⚠️ Server is already running.")
                     return False
 
@@ -2395,41 +2559,65 @@ class ServerManager:
 
     def _run_server_wrapper(self, ip: str, port: int):
         try:
-            run_flask_server(ip, port, self.db, self.processor, self.ai, self.monitor)
+            app = run_flask_server(ip, port, self.db, self.processor, self.ai, self.monitor)
+
+            if app is None:
+                raise ValueError("run_flask_server must return the Flask 'app' object.")
+
+            self.server = make_server(ip, port, app)
+            print(f"🌐 Server actively serving on {ip}:{port}")
+            self.server.serve_forever()
+
         except Exception as e:
-            print(f"❌ Server thread crashed: {e}")
-            traceback.print_exc()
+            if not self.is_shutting_down:
+                print(f"❌ Server thread crashed: {e}")
+                traceback.print_exc()
 
     def _verify_server_status(self, port: int):
         try:
-            if self.server_thread and self.server_thread.is_alive():
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                result = sock.connect_ex(('127.0.0.1', port))
-                sock.close()
+            if self.is_running():
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    result = sock.connect_ex(('127.0.0.1', port))
 
                 if result == 0:
                     real_ip = socket.gethostbyname(socket.gethostname())
                     print(f"✅ Flask Server confirmed running at http://{real_ip}:{port}")
                 else:
-                    print("❌ Flask server thread is alive but not responding")
+                    print("❌ Flask server thread is alive but not responding to connections.")
             else:
-                print("❌ Flask server thread is not alive after startup delay.")
+                print("❌ Flask server failed to start or crashed during startup.")
                 self.server_thread = None
+                self.server = None
         except Exception as e:
-            print(f"Error verifying server status: {e}")
+            print(f"⚠️ Error verifying server status: {e}")
 
     def stop_server(self):
-        self.is_shutting_down = True
+        with self.lock:
+            if not self.is_running():
+                print("⚠️ Server is not running.")
+                return False
 
-        if self.server_thread and self.server_thread.is_alive():
-            print("🛑 Stopping Flask server...")
-            self.server_thread = None
-            print("Flask server marked for shutdown.")
-            return True
-        return False
+            print("🛑 Initiating Flask server shutdown...")
+            self.is_shutting_down = True
+
+            try:
+                if self.server:
+                    self.server.shutdown()
+                    self.server = None
+
+                if self.server_thread and self.server_thread.is_alive():
+                    self.server_thread.join(timeout=3.0)
+                    self.server_thread = None
+
+                print("✅ Flask server stopped successfully. Port is now free.")
+                return True
+            except Exception as e:
+                print(f"❌ Error during server shutdown: {e}")
+                traceback.print_exc()
+                return False
 
     def is_running(self):
-        return bool(self.server_thread and self.server_thread.is_alive())
+        return bool(self.server_thread and self.server_thread.is_alive() and self.server)
 
 
 def setup_backend(self):
