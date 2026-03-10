@@ -1,6 +1,7 @@
 import sqlite3
 import logging
 import json
+import threading
 from typing import List, Dict, Any, Optional, Union
 
 DB_PATH = "network.db"
@@ -16,6 +17,7 @@ class DatabaseManager:
 
     def __init__(self, db_path: str = DB_PATH):
         self.db_path = db_path
+        self._lock = threading.Lock()
         self._init_db()
 
     def _get_conn(self) -> sqlite3.Connection:
@@ -26,136 +28,137 @@ class DatabaseManager:
         return conn
 
     def _init_db(self) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
 
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS flows (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        src_ip TEXT,
-                        dst_ip TEXT,
-                        protocol TEXT,
-                        src_port INTEGER,
-                        dst_port INTEGER,
-                        packet_count INTEGER,
-                        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-                        byte_count INTEGER,
-                        duration REAL,
-                        flow_id TEXT,
-                        label TEXT,
-                        flags TEXT,
-                        ttl INTEGER,
-                        window INTEGER,
-                        src_mac TEXT,
-                        dst_mac TEXT,
-                        interface TEXT,
-                        is_control_packet BOOLEAN,
-                        agent_id INTEGER,
-                        FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE SET NULL
-                    )
-                """)
+                    c.execute("""
+                        CREATE TABLE IF NOT EXISTS flows (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            src_ip TEXT,
+                            dst_ip TEXT,
+                            protocol TEXT,
+                            src_port INTEGER,
+                            dst_port INTEGER,
+                            packet_count INTEGER,
+                            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            byte_count INTEGER,
+                            duration REAL,
+                            flow_id TEXT,
+                            label TEXT,
+                            flags TEXT,
+                            ttl INTEGER,
+                            window INTEGER,
+                            src_mac TEXT,
+                            dst_mac TEXT,
+                            interface TEXT,
+                            is_control_packet BOOLEAN,
+                            agent_id INTEGER,
+                            FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE SET NULL
+                        )
+                    """)
 
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS alerts (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        flow_id INTEGER,
-                        attack_type TEXT,
-                        severity INTEGER,
-                        message TEXT,
-                        timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-                        agent_id INTEGER,
-                        ip_involved TEXT,
-                        FOREIGN KEY(flow_id) REFERENCES flows(id) ON DELETE SET NULL,
-                        FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE SET NULL
-                    )
-                """)
+                    c.execute("""
+                        CREATE TABLE IF NOT EXISTS alerts (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            flow_id INTEGER,
+                            attack_type TEXT,
+                            severity INTEGER,
+                            message TEXT,
+                            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            agent_id INTEGER,
+                            ip_involved TEXT,
+                            FOREIGN KEY(flow_id) REFERENCES flows(id) ON DELETE SET NULL,
+                            FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE SET NULL
+                        )
+                    """)
 
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS agents (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        hostname TEXT,
-                        ip TEXT UNIQUE,
-                        os TEXT,
-                        username TEXT,
-                        status TEXT,
-                        token TEXT,
-                        last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
-                        mac TEXT,
-                        version TEXT,
-                        cpu_usage REAL,
-                        memory_usage REAL
-                    )
-                """)
+                    c.execute("""
+                        CREATE TABLE IF NOT EXISTS agents (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            hostname TEXT,
+                            ip TEXT UNIQUE,
+                            os TEXT,
+                            username TEXT,
+                            status TEXT,
+                            token TEXT,
+                            last_seen DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            mac TEXT,
+                            version TEXT,
+                            cpu_usage REAL,
+                            memory_usage REAL
+                        )
+                    """)
 
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS devices (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        name TEXT,
-                        ip TEXT UNIQUE,
-                        mac TEXT,
-                        status TEXT,
-                        last_seen DATETIME DEFAULT CURRENT_TIMESTAMP
-                    )
-                """)
+                    c.execute("""
+                        CREATE TABLE IF NOT EXISTS devices (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            name TEXT,
+                            ip TEXT UNIQUE,
+                            mac TEXT,
+                            status TEXT,
+                            last_seen DATETIME DEFAULT CURRENT_TIMESTAMP
+                        )
+                    """)
 
-                c.execute("""
-                    CREATE TABLE IF NOT EXISTS commands (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        agent_id INTEGER,
-                        type TEXT,
-                        parameters TEXT,
-                        status TEXT DEFAULT 'pending',
-                        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                        completed_at DATETIME,
-                        output TEXT,
-                        source TEXT,
-                        timestamp TEXT,
-                        execution_time REAL,
-                        FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE CASCADE
-                    )
-                """)
+                    c.execute("""
+                        CREATE TABLE IF NOT EXISTS commands (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            agent_id INTEGER,
+                            type TEXT,
+                            parameters TEXT,
+                            status TEXT DEFAULT 'pending',
+                            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                            completed_at DATETIME,
+                            output TEXT,
+                            source TEXT,
+                            timestamp TEXT,
+                            execution_time REAL,
+                            FOREIGN KEY(agent_id) REFERENCES agents(id) ON DELETE CASCADE
+                        )
+                    """)
 
-                expected_columns = {
-                    "flows": ["byte_count", "duration", "flow_id", "label", "flags", "ttl", "window", "src_mac",
-                              "dst_mac", "interface", "is_control_packet", "agent_id"],
-                    "alerts": ["agent_id", "ip_involved"],
-                    "agents": ["mac", "version", "cpu_usage", "memory_usage"],
-                    "commands": ["output", "source", "timestamp", "execution_time"]
-                }
+                    expected_columns = {
+                        "flows": ["byte_count", "duration", "flow_id", "label", "flags", "ttl", "window", "src_mac",
+                                  "dst_mac", "interface", "is_control_packet", "agent_id"],
+                        "alerts": ["agent_id", "ip_involved"],
+                        "agents": ["mac", "version", "cpu_usage", "memory_usage"],
+                        "commands": ["output", "source", "timestamp", "execution_time"]
+                    }
 
-                for table, cols in expected_columns.items():
-                    c.execute(f"PRAGMA table_info({table})")
-                    existing_cols = [row[1] for row in c.fetchall()]
+                    for table, cols in expected_columns.items():
+                        c.execute(f"PRAGMA table_info({table})")
+                        existing_cols = [row[1] for row in c.fetchall()]
 
-                    for col in cols:
-                        if col not in existing_cols:
-                            if col in ["byte_count", "ttl", "window", "agent_id"]:
-                                col_type = "INTEGER"
-                            elif col in ["duration", "cpu_usage", "memory_usage", "execution_time"]:
-                                col_type = "REAL"
-                            elif col in ["is_control_packet"]:
-                                col_type = "BOOLEAN"
-                            else:
-                                col_type = "TEXT"
+                        for col in cols:
+                            if col not in existing_cols:
+                                if col in ["byte_count", "ttl", "window", "agent_id"]:
+                                    col_type = "INTEGER"
+                                elif col in ["duration", "cpu_usage", "memory_usage", "execution_time"]:
+                                    col_type = "REAL"
+                                elif col in ["is_control_packet"]:
+                                    col_type = "BOOLEAN"
+                                else:
+                                    col_type = "TEXT"
 
-                            c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
+                                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {col_type}")
 
-                c.execute("CREATE INDEX IF NOT EXISTS idx_flows_timestamp ON flows(timestamp)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_flow_id ON alerts(flow_id)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_agents_ip ON agents(ip)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_devices_ip ON devices(ip)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_commands_agent_id ON commands(agent_id)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_commands_status ON commands(status)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_flows_agent_id ON flows(agent_id)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_flows_label ON flows(label)")
-                c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_agent_id ON alerts(agent_id)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_flows_timestamp ON flows(timestamp)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_flow_id ON alerts(flow_id)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_agents_ip ON agents(ip)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_devices_ip ON devices(ip)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_commands_agent_id ON commands(agent_id)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_commands_status ON commands(status)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_flows_agent_id ON flows(agent_id)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_flows_label ON flows(label)")
+                    c.execute("CREATE INDEX IF NOT EXISTS idx_alerts_agent_id ON alerts(agent_id)")
 
-                conn.commit()
+                    conn.commit()
 
-        except Exception as e:
-            logger.exception(f"Failed to initialize DB: {e}")
-            raise
+            except Exception as e:
+                logger.exception(f"Failed to initialize DB: {e}")
+                raise
 
     def _get_agent_id_from_identifier(self, c: sqlite3.Cursor, identifier: Union[str, int]) -> Optional[int]:
         if isinstance(identifier, int):
@@ -168,84 +171,115 @@ class DatabaseManager:
 
         c.execute("SELECT id FROM agents WHERE ip = ?", (identifier,))
         row = c.fetchone()
-        return row['id'] if row else None
+        return row["id"] if row else None
 
     def _row_to_flow_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        r = dict(row)
         return {
-            "id": row["id"],
-            "src_ip": row["src_ip"],
-            "dst_ip": row["dst_ip"],
-            "protocol": row["protocol"],
-            "src_port": row["src_port"],
-            "dst_port": row["dst_port"],
-            "packet_count": row["packet_count"],
-            "timestamp": row["timestamp"],
+            "id": r.get("id"),
+            "src_ip": r.get("src_ip"),
+            "dst_ip": r.get("dst_ip"),
+            "protocol": r.get("protocol"),
+            "src_port": r.get("src_port"),
+            "dst_port": r.get("dst_port"),
+            "packet_count": r.get("packet_count"),
+            "timestamp": r.get("timestamp"),
+            "byte_count": r.get("byte_count"),
+            "flow_id": r.get("flow_id"),
+            "label": r.get("label"),
+            "flags": r.get("flags"),
+            "interface": r.get("interface")
         }
 
     def _row_to_alert_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        r = dict(row)
         return {
-            "id": row["id"],
-            "flow_id": row["flow_id"],
-            "type": row["attack_type"],
-            "severity": row["severity"],
-            "message": row["message"],
-            "timestamp": row["timestamp"],
+            "id": r.get("id"),
+            "flow_id": r.get("flow_id"),
+            "type": r.get("attack_type"),
+            "severity": r.get("severity"),
+            "message": r.get("message"),
+            "timestamp": r.get("timestamp")
         }
 
     def _row_to_agent_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        r = dict(row)
         return {
-            "id": row["id"],
-            "hostname": row["hostname"],
-            "ip": row["ip"],
-            "os": row["os"],
-            "username": row["username"],
-            "status": row["status"],
-            "last_seen": row["last_seen"],
+            "id": r.get("id"),
+            "hostname": r.get("hostname"),
+            "ip": r.get("ip"),
+            "os": r.get("os"),
+            "username": r.get("username"),
+            "status": r.get("status"),
+            "last_seen": r.get("last_seen"),
+            "mac": r.get("mac"),
+            "version": r.get("version"),
+            "cpu_usage": r.get("cpu_usage"),
+            "memory_usage": r.get("memory_usage")
         }
 
     def _row_to_device_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        r = dict(row)
         return {
-            "id": row["id"],
-            "name": row["name"],
-            "ip": row["ip"],
-            "mac": row["mac"],
-            "status": row["status"],
-            "last_seen": row["last_seen"],
+            "id": r.get("id"),
+            "name": r.get("name"),
+            "ip": r.get("ip"),
+            "mac": r.get("mac"),
+            "status": r.get("status"),
+            "last_seen": r.get("last_seen")
         }
 
     def _row_to_command_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        r = dict(row)
         return {
-            "id": row["id"],
-            "type": row["type"],
-            "parameters": json.loads(row["parameters"]) if row["parameters"] else {},
-            "created_at": row["created_at"],
-            "status": row["status"],
-            "output": row["output"]
+            "id": r.get("id"),
+            "type": r.get("type"),
+            "parameters": json.loads(r.get("parameters")) if r.get("parameters") else {},
+            "created_at": r.get("created_at"),
+            "status": r.get("status"),
+            "output": r.get("output")
         }
 
     def save_flow(self, flow_data: Dict[str, Any]) -> int:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute(
-                    """
-                    INSERT INTO flows (src_ip, dst_ip, protocol, src_port, dst_port, packet_count)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        flow_data.get("src_ip"),
-                        flow_data.get("dst_ip"),
-                        flow_data.get("protocol"),
-                        flow_data.get("src_port"),
-                        flow_data.get("dst_port"),
-                        flow_data.get("packet_count"),
-                    ),
-                )
-                conn.commit()
-                return c.lastrowid
-        except Exception as e:
-            logger.exception("Failed to save flow: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute(
+                        """
+                        INSERT INTO flows (
+                            src_ip, dst_ip, protocol, src_port, dst_port, packet_count, 
+                            byte_count, duration, flow_id, label, flags, ttl, window, 
+                            src_mac, dst_mac, interface, is_control_packet, agent_id
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            flow_data.get("src_ip"),
+                            flow_data.get("dst_ip"),
+                            flow_data.get("protocol"),
+                            flow_data.get("src_port"),
+                            flow_data.get("dst_port"),
+                            flow_data.get("packet_count"),
+                            flow_data.get("byte_count"),
+                            flow_data.get("duration"),
+                            flow_data.get("flow_id"),
+                            flow_data.get("label"),
+                            flow_data.get("flags"),
+                            flow_data.get("ttl"),
+                            flow_data.get("window"),
+                            flow_data.get("src_mac"),
+                            flow_data.get("dst_mac"),
+                            flow_data.get("interface"),
+                            flow_data.get("is_control_packet"),
+                            flow_data.get("agent_id")
+                        ),
+                    )
+                    conn.commit()
+                    return c.lastrowid
+            except Exception as e:
+                logger.exception("Failed to save flow: %s", e)
+                raise
 
     def fetch_flows(self, limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
         try:
@@ -262,26 +296,29 @@ class DatabaseManager:
         return self.fetch_flows(limit, offset)
 
     def insert_alert(self, alert: Dict[str, Any]) -> int:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute(
-                    """
-                    INSERT INTO alerts (flow_id, attack_type, severity, message)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        alert.get("flow_id"),
-                        alert.get("type") or alert.get("attack_type"),
-                        alert.get("severity"),
-                        alert.get("message"),
-                    ),
-                )
-                conn.commit()
-                return c.lastrowid
-        except Exception as e:
-            logger.exception("Failed to insert alert: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute(
+                        """
+                        INSERT INTO alerts (flow_id, attack_type, severity, message, agent_id, ip_involved)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            alert.get("flow_id"),
+                            alert.get("type") or alert.get("attack_type"),
+                            alert.get("severity"),
+                            alert.get("message"),
+                            alert.get("agent_id"),
+                            alert.get("ip_involved")
+                        ),
+                    )
+                    conn.commit()
+                    return c.lastrowid
+            except Exception as e:
+                logger.exception("Failed to insert alert: %s", e)
+                raise
 
     def get_alerts(self, limit: int = 10, offset: int = 0) -> List[Dict[str, Any]]:
         try:
@@ -297,67 +334,73 @@ class DatabaseManager:
     def update_agent_status(self, identifier: Union[str, int], status: str,
                             cpu_usage: Optional[float] = None,
                             memory_usage: Optional[float] = None,
-                            version: Optional[str] = None) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                agent_id_to_use = self._get_agent_id_from_identifier(c, identifier)
+                            version: Optional[str] = None,
+                            ip: Optional[str] = None) -> None:
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    agent_id_to_use = self._get_agent_id_from_identifier(c, identifier)
 
-                if agent_id_to_use is None:
-                    return
+                    if agent_id_to_use is None:
+                        return
 
-                update_fields = ["status = ?", "last_seen = CURRENT_TIMESTAMP"]
-                params = [status]
+                    update_fields = ["status = ?", "last_seen = CURRENT_TIMESTAMP"]
+                    params = [status]
 
-                if cpu_usage is not None:
-                    update_fields.append("cpu_usage = ?")
-                    params.append(cpu_usage)
-                if memory_usage is not None:
-                    update_fields.append("memory_usage = ?")
-                    params.append(memory_usage)
-                if version is not None:
-                    update_fields.append("version = ?")
-                    params.append(version)
+                    if cpu_usage is not None:
+                        update_fields.append("cpu_usage = ?")
+                        params.append(cpu_usage)
+                    if memory_usage is not None:
+                        update_fields.append("memory_usage = ?")
+                        params.append(memory_usage)
+                    if version is not None:
+                        update_fields.append("version = ?")
+                        params.append(version)
+                    if ip is not None:
+                        update_fields.append("ip = ?")
+                        params.append(ip)
 
-                query = f"UPDATE agents SET {', '.join(update_fields)} WHERE id = ?"
-                params.append(agent_id_to_use)
+                    query = f"UPDATE agents SET {', '.join(update_fields)} WHERE id = ?"
+                    params.append(agent_id_to_use)
 
-                c.execute(query, tuple(params))
-                conn.commit()
+                    c.execute(query, tuple(params))
+                    conn.commit()
 
-        except Exception as e:
-            logger.exception("Failed to update agent status: %s", e)
-            raise
+            except Exception as e:
+                logger.exception("Failed to update agent status: %s", e)
+                raise
 
     def save_agent(self, agent_info: Dict[str, Any]) -> int:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute(
-                    """
-                    INSERT INTO agents (hostname, ip, os, username, status, last_seen, 
-                                        mac, version, cpu_usage, memory_usage, token)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        agent_info.get("hostname"),
-                        agent_info.get("ip"),
-                        agent_info.get("os"),
-                        agent_info.get("username"),
-                        agent_info.get("status", "online"),
-                        agent_info.get("last_seen"),
-                        agent_info.get("mac"),
-                        agent_info.get("version"),
-                        agent_info.get("cpu_usage"),
-                        agent_info.get("memory_usage"),
-                        agent_info.get("token")
-                    ),
-                )
-                conn.commit()
-                return c.lastrowid
-        except Exception as e:
-            logger.exception("Failed to save agent: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute(
+                        """
+                        INSERT INTO agents (hostname, ip, os, username, status, last_seen, 
+                                            mac, version, cpu_usage, memory_usage, token)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            agent_info.get("hostname"),
+                            agent_info.get("ip"),
+                            agent_info.get("os"),
+                            agent_info.get("username"),
+                            agent_info.get("status", "online"),
+                            agent_info.get("last_seen"),
+                            agent_info.get("mac"),
+                            agent_info.get("version"),
+                            agent_info.get("cpu_usage"),
+                            agent_info.get("memory_usage"),
+                            agent_info.get("token")
+                        ),
+                    )
+                    conn.commit()
+                    return c.lastrowid
+            except Exception as e:
+                logger.exception("Failed to save agent: %s", e)
+                raise
 
     def get_agents(self) -> List[Dict[str, Any]]:
         try:
@@ -371,35 +414,37 @@ class DatabaseManager:
             return []
 
     def update_agent_last_seen(self, agent_id: int) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute(
-                    "UPDATE agents SET last_seen = CURRENT_TIMESTAMP WHERE id = ?",
-                    (agent_id,)
-                )
-                conn.commit()
-        except Exception as e:
-            logger.exception("Failed to update agent last seen: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute(
+                        "UPDATE agents SET last_seen = CURRENT_TIMESTAMP WHERE id = ?",
+                        (agent_id,)
+                    )
+                    conn.commit()
+            except Exception as e:
+                logger.exception("Failed to update agent last seen: %s", e)
+                raise
 
     def upsert_device(self, device: Dict[str, Any]) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute(
-                    "UPDATE devices SET name=?, mac=?, status=?, last_seen=CURRENT_TIMESTAMP WHERE ip=?",
-                    (device.get("name"), device.get("mac"), device.get("status"), device.get("ip")),
-                )
-                if c.rowcount == 0:
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
                     c.execute(
-                        "INSERT INTO devices (name, ip, mac, status) VALUES (?, ?, ?, ?)",
-                        (device.get("name"), device.get("ip"), device.get("mac"), device.get("status")),
+                        "UPDATE devices SET name=?, mac=?, status=?, last_seen=CURRENT_TIMESTAMP WHERE ip=?",
+                        (device.get("name"), device.get("mac"), device.get("status"), device.get("ip")),
                     )
-                conn.commit()
-        except Exception as e:
-            logger.exception("Failed to upsert device: %s", e)
-            raise
+                    if c.rowcount == 0:
+                        c.execute(
+                            "INSERT INTO devices (name, ip, mac, status) VALUES (?, ?, ?, ?)",
+                            (device.get("name"), device.get("ip"), device.get("mac"), device.get("status")),
+                        )
+                    conn.commit()
+            except Exception as e:
+                logger.exception("Failed to upsert device: %s", e)
+                raise
 
     def get_devices(self) -> List[Dict[str, Any]]:
         try:
@@ -435,54 +480,56 @@ class DatabaseManager:
             return []
 
     def mark_command_completed(self, command_id: int) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute("""
-                    UPDATE commands 
-                    SET status = 'completed', completed_at = CURRENT_TIMESTAMP 
-                    WHERE id = ?
-                """, (command_id,))
-                conn.commit()
-        except Exception as e:
-            logger.exception("Failed to mark command completed: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute("""
+                        UPDATE commands 
+                        SET status = 'completed', completed_at = CURRENT_TIMESTAMP 
+                        WHERE id = ?
+                    """, (command_id,))
+                    conn.commit()
+            except Exception as e:
+                logger.exception("Failed to mark command completed: %s", e)
+                raise
 
     def update_command_status(self, command_id: str, status: str, output: str) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute("""
-                    UPDATE commands 
-                    SET status = ?, output = ?, completed_at = CURRENT_TIMESTAMP
-                    WHERE id = ?
-                """, (status, output, command_id))
-                conn.commit()
-        except Exception as e:
-            logger.exception("Failed to update command status: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute("""
+                        UPDATE commands 
+                        SET status = ?, output = ?, completed_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                    """, (status, output, command_id))
+                    conn.commit()
+            except Exception as e:
+                logger.exception("Failed to update command status: %s", e)
+                raise
 
     def save_new_command(self, cmd_info: Dict[str, Any]) -> None:
-        try:
-            with self._get_conn() as conn:
-                c = conn.cursor()
-                c.execute("""
-                    INSERT INTO commands (id, agent_id, type, parameters, status, source, timestamp, output)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """, (
-                    cmd_info.get("id"),
-                    cmd_info.get("agent_id"),
-                    cmd_info.get("command_type"),
-                    json.dumps(cmd_info.get("parameters", {})),
-                    cmd_info.get("status", "QUEUED"),
-                    cmd_info.get("source", "Frontend"),
-                    cmd_info.get("timestamp"),
-                    cmd_info.get("output", "")
-                ))
-                conn.commit()
-        except Exception as e:
-            logger.exception("Failed to save new command: %s", e)
-            raise
+        with self._lock:
+            try:
+                with self._get_conn() as conn:
+                    c = conn.cursor()
+                    c.execute("""
+                        INSERT INTO commands (agent_id, type, parameters, status, source, timestamp, output)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        cmd_info.get("agent_id"),
+                        cmd_info.get("command_type"),
+                        json.dumps(cmd_info.get("parameters", {})),
+                        cmd_info.get("status", "QUEUED"),
+                        cmd_info.get("source", "Frontend"),
+                        cmd_info.get("timestamp"),
+                        cmd_info.get("output", "")
+                    ))
+                    conn.commit()
+            except Exception as e:
+                logger.exception("Failed to save new command: %s", e)
+                raise
 
 _db_instance: Optional[DatabaseManager] = None
 
